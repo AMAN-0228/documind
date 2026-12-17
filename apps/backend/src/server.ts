@@ -1,5 +1,9 @@
 import { getEnv } from "./config/env.ts";
 import { createApp } from "./http/app.ts";
+import { createRedisRateLimiter } from "./http/middleware/rate-limit.ts";
+import { createPrismaAuthRepository } from "./modules/auth/auth.repository.ts";
+import { AuthService } from "./modules/auth/auth.service.ts";
+import { SessionService } from "./modules/auth/session.service.ts";
 import { logger } from "./lib/logger.ts";
 import { createPrismaClient } from "./lib/prisma.ts";
 import { createRedisConnection } from "./lib/redis.ts";
@@ -8,7 +12,19 @@ const env = getEnv();
 const prisma = createPrismaClient(env.DATABASE_URL);
 const redis = createRedisConnection(env.REDIS_URL);
 
+const authRepository = createPrismaAuthRepository(prisma);
+const sessions = new SessionService(authRepository, { ttlDays: env.SESSION_TTL_DAYS });
+
 const app = createApp({
+  config: {
+    appOrigin: env.APP_ORIGIN,
+    cookies: { secure: env.NODE_ENV === "production" },
+  },
+  auth: {
+    service: new AuthService(authRepository, sessions),
+    sessions,
+    rateLimiter: createRedisRateLimiter(redis),
+  },
   health: {
     database: async () => {
       await prisma.$queryRaw`SELECT 1`;

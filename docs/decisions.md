@@ -38,3 +38,4 @@ Rule: don't reverse a Confirmed decision silently. Explain the trade-off and ask
 | D-31 | Messages have `status` COMPLETED/FAILED; failed generations kept with partial content | Confirmed | flows/rag-chat.md |
 | D-32 | Repository lives at `~/Documents/documind` | Confirmed | |
 | D-33 | Docs are split into small single-topic files routed from `CLAUDE.md`; `PROJECT_CONTEXT.md` retired | Confirmed (17 Dec 2026) | docs/README.md |
+| D-34 | Auth rate limit adds a 50-per-IP window on top of 10 per IP + email; `trust proxy` = loopback | Confirmed (17 Dec 2026) | flows/auth.md |
