@@ -9,6 +9,7 @@
 - [ ] Non-GET requests with a foreign `Origin` are rejected (403).
 - [ ] Login/register rate-limited.
 - [ ] Uploads: size limit, extension + MIME + signature checks; stored outside any public directory under a generated key (never the user's file name).
+- [ ] Processing treats files as hostile: extracted text capped, PDF page cap, DOCX entry count and declared size checked before unpacking (D-40). Accepted MVP risk: a crafted DOCX can declare false sizes; the text cap and the worker's memory are the remaining limits.
 - [ ] Document text treated as untrusted: delimited in prompts, flagged as data in the system prompt; the model has no tools in MVP.
 - [ ] Citations validated server-side; the model can't invent sources.
 - [ ] Raw SQL only through parameterized tagged templates.

@@ -1,6 +1,6 @@
 # Upload and processing flow
 
-**Read when:** working on upload, storage, the queue, the worker pipeline, extraction, chunking, embeddings, retries or the sweeper. **Owns:** this flow's rules (D-06, D-07, D-15, D-22, D-26–D-28, D-30).
+**Read when:** working on upload, storage, the queue, the worker pipeline, extraction, chunking, embeddings, retries or the sweeper. **Owns:** this flow's rules (D-06, D-07, D-15, D-22, D-26–D-28, D-30, D-37–D-40).
 
 ## Upload (API, Step 3)
 
@@ -20,32 +20,36 @@ Other endpoints: `GET /documents` → `{ documents: [...] }` (non-deleted, newes
 
 ## Worker pipeline (Step 4)
 
-Per job `{ documentId, processingJobId }`:
+Code: `src/modules/processing/` (handler in `pipeline.ts`), wired in `src/worker.ts`. Per job `{ documentId, processingJobId }`:
 
 1. Load the document; if missing or `deleted_at` set → finish the job quietly (nothing to do).
-2. Transaction: document → PROCESSING; job → PROCESSING, `attempts += 1`, `started_at`.
-3. Read the file from storage.
-4. **Extract**
-   - PDF: `pdfjs-dist`, text per page; record `page_count`. If total text is empty → permanent failure: "No extractable text found. Scanned documents are not supported yet."
-   - DOCX: `mammoth` (raw text). TXT: UTF-8 text. No page numbers for either.
-5. **Normalize:** unify line endings, collapse repeated whitespace, remove NUL/control characters, keep paragraph breaks.
-6. **Chunk** (parameters: open question Q2): split on paragraphs and pack them up to the target size with overlap; record `page_start`/`page_end` for PDF; `token_count` approximated (Q6).
-7. **Embed** in batches (e.g., 32 texts per call) via `EmbeddingProvider.embedDocuments`. Check every vector has exactly 768 numbers.
-8. **Idempotent write (D-28):** one transaction: re-check the document exists and isn't deleted (else roll back and stop) → `DELETE` its chunks → insert all chunks (raw SQL) → document COMPLETED with `embedding_model`, `embedding_dimensions`, `page_count`, `processing_error = null` → job COMPLETED, `completed_at`.
+2. Transaction: job → PROCESSING (`attempts += 1`, `started_at`) only if it is still QUEUED or PROCESSING; document → PROCESSING. If the job row is finished (e.g. the sweeper replaced it) or the document was deleted, nothing changes and the job ends quietly.
+3. Read the file from storage. A missing file is a permanent failure.
+4. **Extract** (`extract/`). Every extractor caps the text at 2,000,000 characters (D-40).
+   - PDF: `pdfjs-dist` (Node build; no fonts, scripts, forms or fetches), text per page; record `page_count`. Lines come from pdf.js's end-of-line marks; a gap of more than 1.8 line heights or an empty line starts a new paragraph. More than 1,000 pages, a password or a damaged file → permanent failure. If every page is empty → permanent failure: "No extractable text found. Scanned documents are not supported yet."
+   - DOCX: before unpacking, read the ZIP's central directory and refuse more than 2,000 entries or 50 MB declared uncompressed (zip-bomb guard, D-40); then `mammoth` raw text (paragraphs separated by blank lines). TXT: strict UTF-8. No page numbers for either.
+5. **Normalize** (`normalize.ts`): unify line endings, remove NUL/control/zero-width characters and soft hyphens, turn tabs and unusual spaces into spaces and collapse them, trim around line breaks, keep paragraph breaks (one blank line), replace lone surrogates.
+6. **Chunk** (`chunker.ts`, D-37): pack paragraphs into chunks of up to 500 estimated tokens. A longer paragraph is split at sentence ends; a longer sentence at a line break or space near the limit (a hard cut only if there is none). Each chunk after the first starts with the previous chunk's last whole sentences, up to 75 tokens (never the whole previous chunk). Chunks may cross PDF page breaks; `page_start`/`page_end` record the range. `token_count` = characters / 4, rounded up (D-38). No chunks → the "no extractable text" failure.
+7. **Embed** in batches of 32 texts via `EmbeddingProvider.embedDocuments`. Every vector must have exactly 768 finite numbers.
+8. **Idempotent write (D-28):** one transaction: lock the document row (`SELECT … FOR UPDATE`, not deleted) and the job row (still PROCESSING), else roll back and stop → `DELETE` its chunks → insert all chunks (raw SQL, 100 rows per statement, vector as `'[…]'::vector`) → document COMPLETED with `embedding_model`, `embedding_dimensions`, `page_count`, `processing_error = null` → job COMPLETED, `completed_at`. The transaction may take up to 120 s.
 
 Status rule (D-26): document and job status always change in the same transaction.
 
 ## Errors and retries
 
-- BullMQ: 3 attempts, exponential backoff from 5 s (set in `src/queue/queues.ts`).
-- Transient errors (embedding service unreachable, timeouts, DB connection) → throw → BullMQ retries. On the last attempt, mark document + job FAILED with a readable message.
-- Permanent errors (corrupt or unsupported file, no text) → throw BullMQ's `UnrecoverableError` after marking FAILED, so it isn't retried.
-- `processing_error` is shown to users: short and human, never a stack trace or file content.
+- BullMQ: 3 attempts, exponential backoff from 5 s (set in `src/queue/queues.ts`). BullMQ also restarts a job whose worker died (stalled job).
+- Transient errors (embedding service unreachable, timeouts, 5xx or 404 "model not pulled", DB connection) → rethrow → BullMQ retries; the document stays PROCESSING. On the last attempt, mark document + job FAILED with "Processing failed after several attempts. Please upload the document again later."
+- Permanent errors (`PermanentProcessingError`: corrupt, encrypted or unsupported file, no text, limits exceeded, missing file; or the embedding service rejecting the input, e.g. a 400 or a vector of the wrong size) → mark FAILED, then throw BullMQ's `UnrecoverableError` so it isn't retried.
+- `processing_error` is shown to users: one of the fixed messages in `processing/errors.ts`, never a stack trace or file content. Logs carry error names and messages only, never the error object or file text.
 
-## Sweeper (inside the worker process, every 60 s)
+## Sweeper (inside the worker process, every 60 s; D-39)
 
-- Re-enqueue jobs still QUEUED after 2 minutes (same `jobId`, so no duplicates if one is already in Redis).
-- Mark jobs stuck in PROCESSING for over 15 minutes as failed-and-retried (enqueue a new attempt).
+Code: `processing/sweeper.ts`. One run at a time; errors are logged and the next run tries again.
+
+- For each job QUEUED for over 2 minutes or PROCESSING for over 15 minutes (non-deleted documents, 100 per run), ask BullMQ for the job's state:
+  - waiting, delayed or active → leave it (BullMQ handles a dead worker itself);
+  - unknown to BullMQ and QUEUED → enqueue again under the same id (the upload's enqueue failed);
+  - otherwise (finished in BullMQ, or lost while PROCESSING) → mark the job row FAILED and create a new job row with a new id, document back to QUEUED, and enqueue it. Re-adding the old id would be ignored, because BullMQ keeps finished job ids. A document with 3 job rows is marked FAILED instead.
 - Delete expired sessions.
 - Purge soft-deleted documents (Step 6; see `deletion.md`).
 
@@ -58,4 +62,4 @@ Status rule (D-26): document and job status always change in the same transactio
 | Document input | `title: none \| text: {chunk}` (embeddinggemma's document prompt) | `taskType: RETRIEVAL_DOCUMENT` |
 | Query input | `task: search result \| query: {question}` | `taskType: RETRIEVAL_QUERY` |
 
-Check the model card for the exact prompt format when implementing. Record the model name on each document; retrieval ignores documents indexed with a different model than the one currently configured.
+Prompt formats are from the embeddinggemma model card (checked 18 Dec 2026; max input 2,048 tokens). Ollama is called with `truncate: false`, so text over the context is an error rather than silently cut. Record the model name on each document; retrieval ignores documents indexed with a different model than the one currently configured. Only the Ollama provider exists so far (`src/modules/embeddings/ollama.ts`); with `EMBEDDING_PROVIDER=gemini` the worker refuses to start until the hosted demo adds it.

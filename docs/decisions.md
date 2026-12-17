@@ -41,3 +41,7 @@ Rule: don't reverse a Confirmed decision silently. Explain the trade-off and ask
 | D-34 | Auth rate limit: 10 per IP + email and 50 per IP; only failed logins count (successes refunded); HMAC-keyed emails; IPv6 by /64; `trust proxy` from `TRUST_PROXY` (default loopback; `true` refused) | Confirmed (17 Dec 2026) | flows/auth.md |
 | D-35 | Deny by default: every router mounted after `app.use(requireAuth)` in `createApp` needs a session; unknown routes without a session get 401 | Confirmed (17 Dec 2026) | conventions/backend.md |
 | D-36 | Upload limits (Q3): 20 MB per file, 50 non-deleted documents per user; limit re-checked under a workspace row lock | Confirmed (17 Dec 2026) | flows/upload-processing.md |
+| D-37 | Chunking (Q2): ~500 tokens, ~75-token overlap of whole sentences, split on paragraphs then sentences; chunks may cross PDF pages and record the page range | Confirmed (18 Dec 2026) | flows/upload-processing.md |
+| D-38 | Token count (Q6): characters / 4 in MVP; exact tokenizer only if evaluation shows it matters | Confirmed (18 Dec 2026) | flows/upload-processing.md |
+| D-39 | Sweeper replaces a job BullMQ finished or lost with a new job row (new id); at most 3 job rows per document, then FAILED | Confirmed (18 Dec 2026) | flows/upload-processing.md |
+| D-40 | Processing limits: 2,000,000 extracted characters; PDF ≤ 1,000 pages; DOCX ≤ 2,000 entries and 50 MB declared uncompressed, checked before unpacking | Confirmed (18 Dec 2026) | flows/upload-processing.md |

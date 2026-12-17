@@ -197,7 +197,8 @@ export class InMemoryStorage implements StorageProvider {
   async read(key: string) {
     assertValidKey(key);
     const bytes = this.files.get(key);
-    if (!bytes) throw new Error(`No such file: ${key}`);
+    // Same shape as LocalStorage (fs) so callers can check `code`.
+    if (!bytes) throw Object.assign(new Error(`ENOENT: no such file: ${key}`), { code: "ENOENT" });
     return bytes;
   }
 
