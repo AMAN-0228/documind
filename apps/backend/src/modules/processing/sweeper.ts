@@ -2,7 +2,7 @@ import type { Logger } from "pino";
 import { describeError } from "../../lib/errors.ts";
 import type { DocumentProcessingJobData } from "../../queue/queues.ts";
 import { PROCESSING_MESSAGES } from "./errors.ts";
-import type { SweepCandidate, SweeperRepository } from "./sweeper.repository.ts";
+import type { SweepCandidate, SweepCursor, SweeperRepository } from "./sweeper.repository.ts";
 
 /** What BullMQ knows about a job id: still to run or running, done (completed/failed), or nothing. */
 export type QueueJobState = "live" | "finished" | "missing";
@@ -20,11 +20,15 @@ export interface SweeperOptions {
   processingAfterMs?: number;
   /** Job rows per document before the sweeper gives up and marks it FAILED. */
   maxJobsPerDocument?: number;
+  /** Candidates read per query. */
   batchSize?: number;
+  /** Candidates checked per run; the rest wait for the next run. */
+  maxPerRun?: number;
   now?: () => Date;
 }
 
 export interface SweepReport {
+  checked: number;
   requeued: number;
   replaced: number;
   exhausted: number;
@@ -60,6 +64,7 @@ export function createSweeper(
   const processingAfterMs = options.processingAfterMs ?? 15 * 60_000;
   const maxJobs = options.maxJobsPerDocument ?? 3;
   const batchSize = options.batchSize ?? 100;
+  const maxPerRun = options.maxPerRun ?? 1_000;
   const now = options.now ?? (() => new Date());
   const log = deps.log.child({ component: "sweeper" });
 
@@ -74,7 +79,7 @@ export function createSweeper(
       await deps.queue.enqueue({ documentId: candidate.documentId, processingJobId: candidate.processingJobId });
       await deps.repo.setQueueJobId(candidate.processingJobId);
       report.requeued++;
-      log.info({ ...candidate }, "Re-enqueued a job the queue didn't have");
+      log.info(logFields(candidate), "Re-enqueued a job the queue didn't have");
       return;
     }
 
@@ -85,33 +90,45 @@ export function createSweeper(
     if (result === "skipped") return;
     if (result === "exhausted") {
       report.exhausted++;
-      log.warn({ ...candidate, queueState: state }, "Stuck job and no attempts left; document marked FAILED");
+      log.warn({ ...logFields(candidate), queueState: state }, "Stuck job and no attempts left; document marked FAILED");
       return;
     }
     // If this enqueue fails, the new row is QUEUED and the next run enqueues it.
     await deps.queue.enqueue({ documentId: candidate.documentId, processingJobId: result.replacedBy });
     await deps.repo.setQueueJobId(result.replacedBy);
     report.replaced++;
-    log.warn({ ...candidate, queueState: state, replacedBy: result.replacedBy }, "Replaced a stuck job");
+    log.warn({ ...logFields(candidate), queueState: state, replacedBy: result.replacedBy }, "Replaced a stuck job");
   }
 
   async function run(): Promise<SweepReport> {
-    const report: SweepReport = { requeued: 0, replaced: 0, exhausted: 0, expiredSessions: 0, errors: 0 };
+    const report: SweepReport = { checked: 0, requeued: 0, replaced: 0, exhausted: 0, expiredSessions: 0, errors: 0 };
     const at = now();
     try {
-      const candidates = await deps.repo.findCandidates({
-        queuedBefore: new Date(at.getTime() - queuedAfterMs),
-        processingBefore: new Date(at.getTime() - processingAfterMs),
-        limit: batchSize,
-      });
-      for (const candidate of candidates) {
-        try {
-          await sweepJob(candidate, report);
-        } catch (error) {
-          report.errors++;
-          log.error({ ...candidate, err: describeError(error) }, "Sweeping a job failed");
+      // Page through every candidate (keyset pagination), not just the oldest page: during a
+      // backlog the oldest jobs are all still live in BullMQ, and newer stuck ones must be reached.
+      let after: SweepCursor | undefined;
+      let checked = 0;
+      while (checked < maxPerRun) {
+        const page = await deps.repo.findCandidates({
+          queuedBefore: new Date(at.getTime() - queuedAfterMs),
+          processingBefore: new Date(at.getTime() - processingAfterMs),
+          limit: Math.min(batchSize, maxPerRun - checked),
+          after,
+        });
+        for (const candidate of page) {
+          try {
+            await sweepJob(candidate, report);
+          } catch (error) {
+            report.errors++;
+            log.error({ ...logFields(candidate), err: describeError(error) }, "Sweeping a job failed");
+          }
         }
+        checked += page.length;
+        const last = page.at(-1);
+        if (!last || page.length < batchSize) break;
+        after = { createdAt: last.createdAt, processingJobId: last.processingJobId };
       }
+      report.checked = checked;
     } catch (error) {
       report.errors++;
       log.error({ err: describeError(error) }, "Finding stuck jobs failed");
@@ -145,4 +162,8 @@ export function createSweeper(
       await running;
     },
   };
+}
+
+function logFields(candidate: SweepCandidate) {
+  return { processingJobId: candidate.processingJobId, documentId: candidate.documentId, status: candidate.status };
 }

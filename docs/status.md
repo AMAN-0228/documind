@@ -35,7 +35,8 @@ MVP implementation. Step 4 done and checked end to end with real Postgres, Redis
 - Beyond the plan: sweeper replaces finished/lost jobs with a new job row, max 3 per document (D-39); processing limits incl. DOCX zip check before unpacking (D-40); Ollama `truncate: false`; test documents generated in code.
 - Acceptance checks run locally: 132- and 310-page PDFs reach COMPLETED (670 chunks in ~15 s); Ollama killed mid-run → retried and completed; Redis killed for 40 s → job stalled, re-run skipped by the idempotency check, upload during the outage returned 201 and the sweeper enqueued it; SIGTERM mid-job → job finished, exit 0.
 - Fixed from those checks: empty `err: ""` and raw error dumps in logs (`describeError`, queue `error` listeners); shutdown ran twice under `tsx watch`; API shutdown now waits for in-flight requests.
-- Seen for later: search on a multilingual PDF returned other-language sections first (evaluate in Phase 2); some PDFs have broken ligature mappings (`flows/upload-processing.md`).
+- Seen for later: search on a multilingual PDF returned other-language sections first (accepted under D-41: English tested, other languages best-effort); some PDFs have broken ligature mappings (`flows/upload-processing.md`).
+- PR #5 review, all 7 findings fixed: `markFailed` no longer touches a finished job/document; one lock order (document → job); sweeper pages through all candidates; pdf.js CMaps (CJK text was empty); unreadable PDF pages skipped, never retried; script-aware token estimate + Ollama `truncate: true` (D-38 amended); DOCX real unpacked size capped before mammoth (a 299 KB file unpacked 300 MB before). Language scope recorded as D-41. Residual risk: PDF stream bombs (`conventions/security.md`).
 
 ## Blockers / watch items
 

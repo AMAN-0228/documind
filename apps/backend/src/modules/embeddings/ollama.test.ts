@@ -42,7 +42,7 @@ async function embeddingError(promise: Promise<unknown>): Promise<EmbeddingError
 }
 
 describe("Ollama embedding provider", () => {
-  it("posts to /api/embed with embeddinggemma's document prompt and truncation off", async () => {
+  it("posts to /api/embed with embeddinggemma's document prompt and truncation as a safety net", async () => {
     const { fetch, calls } = fakeFetch(vectorsFor);
     const vectors = await provider(fetch).embedDocuments(["first chunk", "second chunk"]);
     expect(vectors).toHaveLength(2);
@@ -50,7 +50,7 @@ describe("Ollama embedding provider", () => {
     expect(calls[0]!.body).toEqual({
       model: "embeddinggemma",
       input: ["title: none | text: first chunk", "title: none | text: second chunk"],
-      truncate: false,
+      truncate: true,
     });
   });
 

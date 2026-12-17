@@ -107,15 +107,15 @@ export class InMemoryProcessingRepository implements ProcessingRepository {
   }
 
   async markFailed(documentId: string, jobId: string, message: string) {
+    const job = this.jobs.get(jobId);
+    if (!job || job.documentId !== documentId || !["QUEUED", "PROCESSING"].includes(job.status)) return false;
+    job.status = "FAILED";
+    job.error = message;
     const doc = this.documents.get(documentId);
     if (doc && !doc.deleted) {
       doc.status = "FAILED";
       doc.error = message;
     }
-    const job = this.jobs.get(jobId);
-    if (job) {
-      job.status = "FAILED";
-      job.error = message;
-    }
+    return true;
   }
 }

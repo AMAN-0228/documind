@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { buildDocx, buildPdf, buildZip } from "../../../testing/document-fixtures.ts";
+import { buildDocx, buildJapanesePdf, buildPdf, buildPdfWithBrokenPages, buildZip } from "../../../testing/document-fixtures.ts";
 import { PermanentProcessingError, PROCESSING_MESSAGES } from "../errors.ts";
 import { extractDocx } from "./docx.ts";
 import { extractText } from "./index.ts";
 import { extractPdf, pageText } from "./pdf.ts";
 import { extractTxt } from "./txt.ts";
 import { MAX_EXTRACTED_CHARS } from "./types.ts";
-import { inspectZip, MAX_ZIP_ENTRIES, MAX_ZIP_UNCOMPRESSED_BYTES } from "./zip-inspect.ts";
+import { inspectZip, MAX_ZIP_ENTRIES, MAX_ZIP_UNCOMPRESSED_BYTES, measureZip } from "./zip-inspect.ts";
 
 async function failure(promise: Promise<unknown> | (() => unknown)): Promise<string> {
   try {
@@ -48,6 +48,25 @@ describe("extractPdf", () => {
     expect(await failure(extractPdf(Buffer.from("%PDF-1.4\nthis is not really a pdf")))).toBe(
       PROCESSING_MESSAGES.corruptPdf,
     );
+  });
+
+  it("reads text in a non-embedded CJK font through pdf.js's CMaps", async () => {
+    const result = await extractPdf(buildJapanesePdf("日本語のテキストです"));
+    expect(result.pages).toEqual([{ pageNumber: 1, text: "日本語のテキストです" }]);
+  });
+
+  it("skips a page pdf.js can't parse, keeps the others and reports it", async () => {
+    const result = await extractPdf(buildPdfWithBrokenPages("Readable page", 1));
+    expect(result.pageCount).toBe(2);
+    expect(result.pages).toEqual([
+      { pageNumber: 1, text: "Readable page" },
+      { pageNumber: 2, text: "" },
+    ]);
+    expect(result.unreadablePages).toEqual([2]);
+  });
+
+  it("fails as damaged, not as retryable, when no page can be read", async () => {
+    expect(await failure(extractPdf(buildPdfWithBrokenPages(null, 2)))).toBe(PROCESSING_MESSAGES.corruptPdf);
   });
 
   it("does not modify the caller's buffer", async () => {
@@ -97,6 +116,25 @@ describe("extractDocx", () => {
     expect(await failure(extractDocx(bomb))).toBe(PROCESSING_MESSAGES.docxTooLarge);
   });
 
+  it("reads a deflated Word file", async () => {
+    const result = await extractDocx(buildDocx(["Compressed paragraph."], { deflate: true }));
+    expect(result.pages[0]!.text.trim()).toBe("Compressed paragraph.");
+  });
+
+  it("refuses an archive that lies about its size, without unpacking it all", async () => {
+    // ~60 MB of padding compresses to ~60 KB and declares only 1 KB.
+    const bomb = buildDocx(["x"], { paddingBytes: 60 * 1024 * 1024, deflate: true, declaredDocumentSize: 1024 });
+    expect(bomb.length).toBeLessThan(200_000);
+    const before = process.memoryUsage().arrayBuffers;
+    expect(await failure(extractDocx(bomb))).toBe(PROCESSING_MESSAGES.docxTooLarge);
+    expect(process.memoryUsage().arrayBuffers - before).toBeLessThan(MAX_ZIP_UNCOMPRESSED_BYTES + 10 * 1024 * 1024);
+  });
+
+  it("fails an entry with corrupt compressed data as damaged", async () => {
+    const zip = buildZip([{ name: "word/document.xml", data: "<x/>", deflate: true, rawData: Buffer.from([0xff, 0xff, 0xff]) }]);
+    expect(await failure(extractDocx(zip))).toBe(PROCESSING_MESSAGES.corruptDocx);
+  });
+
   it("refuses an archive with too many entries", async () => {
     const entries = Array.from({ length: MAX_ZIP_ENTRIES + 1 }, (_, i) => ({ name: `f${i}`, data: "" }));
     expect(await failure(extractDocx(buildZip(entries)))).toBe(PROCESSING_MESSAGES.docxTooLarge);
@@ -113,18 +151,42 @@ describe("extractDocx", () => {
 });
 
 describe("inspectZip", () => {
-  it("sums declared sizes from the central directory", () => {
+  it("lists entries and sums declared sizes from the central directory", () => {
     const zip = buildZip([
       { name: "a", data: "hello" },
       { name: "b", data: "", declaredSize: 1000 },
     ]);
-    expect(inspectZip(zip)).toEqual({ entries: 2, uncompressedBytes: 1005 });
+    const summary = inspectZip(zip)!;
+    expect(summary.declaredBytes).toBe(1005);
+    expect(summary.entries.map((e) => [e.name, e.method, e.declaredSize])).toEqual([
+      ["a", 0, 5],
+      ["b", 0, 1000],
+    ]);
   });
 
   it("returns null without an end-of-directory record or with a truncated directory", () => {
     expect(inspectZip(Buffer.from("not a zip at all, just some bytes"))).toBeNull();
     const zip = buildZip([{ name: "a", data: "hello" }]);
     expect(inspectZip(Buffer.concat([zip.subarray(0, 10), zip.subarray(zip.length - 22)]))).toBeNull();
+  });
+});
+
+describe("measureZip", () => {
+  it("returns the real unpacked size of stored and deflated entries", () => {
+    const zip = buildZip([
+      { name: "a", data: "hello" },
+      { name: "b", data: "x".repeat(10_000), deflate: true, declaredSize: 1 },
+    ]);
+    expect(measureZip(zip, inspectZip(zip)!, 1_000_000)).toBe(10_005);
+  });
+
+  it("stops at the budget across entries", () => {
+    const zip = buildZip([
+      { name: "a", data: "y".repeat(600), deflate: true },
+      { name: "b", data: "z".repeat(600), deflate: true },
+    ]);
+    expect(measureZip(zip, inspectZip(zip)!, 1_000)).toBe("too-large");
+    expect(measureZip(zip, inspectZip(zip)!, 1_200)).toBe(1_200);
   });
 });
 

@@ -33,9 +33,27 @@ export interface ChunkOptions {
 export const DEFAULT_TARGET_TOKENS = 500;
 export const DEFAULT_OVERLAP_TOKENS = 75;
 
-/** Approximate token count: characters / 4 (D-38). */
+/**
+ * Characters that cost about one token each or more: Chinese, Japanese and Korean script, and digits
+ * (Gemma's tokenizer splits numbers into single digits). Measured with embeddinggemma on 2,000
+ * characters: English 412 tokens, Japanese 1,090, Chinese 1,235, a table of numbers 2,009.
+ */
+const DENSE_CHAR = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Nd}]/u;
+const DENSE_CHARS = new RegExp(DENSE_CHAR.source, "gu");
+
+/**
+ * Approximate token count (D-38): one per dense character (see DENSE_CHAR), plus the rest of the
+ * text at four characters per token. Errs high for dense text, so chunks stay well inside the
+ * embedding model's 2,048-token context.
+ */
 export function estimateTokens(text: string): number {
-  return Math.ceil(text.length / 4);
+  let dense = 0;
+  let denseUnits = 0;
+  for (const match of text.matchAll(DENSE_CHARS)) {
+    dense++;
+    denseUnits += match[0].length;
+  }
+  return dense + Math.ceil((text.length - denseUnits) / 4);
 }
 
 /** A piece of text that is never split further: a paragraph, or part of a long one. */
@@ -117,23 +135,32 @@ export function splitSentences(text: string): string[] {
 
 /** Cuts text longer than `target` tokens at a line break or space near the limit. */
 function hardSplit(text: string, target: number): string[] {
-  const maxChars = target * 4;
   const parts: string[] = [];
   let rest = text;
-  while (rest.length > maxChars) {
+  while (estimateTokens(rest) > target) {
+    const maxChars = prefixWithin(rest, target);
     let cut = rest.lastIndexOf("\n", maxChars);
     if (cut < maxChars / 2) cut = rest.lastIndexOf(" ", maxChars);
-    if (cut < maxChars / 2) {
-      cut = maxChars;
-      // Don't cut a surrogate pair in half.
-      const code = rest.charCodeAt(cut - 1);
-      if (code >= 0xd800 && code <= 0xdbff) cut -= 1;
-    }
+    if (cut < maxChars / 2) cut = maxChars;
     parts.push(rest.slice(0, cut).trim());
     rest = rest.slice(cut).trim();
   }
   if (rest !== "") parts.push(rest);
   return parts.filter((p) => p !== "");
+}
+
+/** The length (UTF-16 units) of the longest prefix whose estimate fits in `target` tokens; at least one character. */
+function prefixWithin(text: string, target: number): number {
+  let dense = 0;
+  let light = 0;
+  let end = 0;
+  for (const char of text) {
+    if (DENSE_CHAR.test(char)) dense++;
+    else light += char.length;
+    if (dense + Math.ceil(light / 4) > target) break;
+    end += char.length; // whole code points, so a surrogate pair is never cut in half
+  }
+  return Math.max(end, text.codePointAt(0)! > 0xffff ? 2 : 1);
 }
 
 /**

@@ -60,6 +60,9 @@ export function createProcessDocumentHandler(deps: PipelineDeps) {
       if (!kind) throw new PermanentProcessingError(PROCESSING_MESSAGES.unsupportedType);
       const bytes = await readFile(deps.storage, document.storageKey);
       const extracted = await deps.extract(kind, bytes);
+      if (extracted.unreadablePages) {
+        log.warn({ unreadablePages: extracted.unreadablePages.slice(0, 50) }, "Some PDF pages couldn't be read and were skipped");
+      }
       const pages = extracted.pages.map((page) => ({ pageNumber: page.pageNumber, text: normalizeText(page.text) }));
       const chunks = chunkDocument(pages, deps.chunkOptions);
       if (chunks.length === 0) throw new PermanentProcessingError(PROCESSING_MESSAGES.noText);
@@ -83,12 +86,16 @@ export function createProcessDocumentHandler(deps: PipelineDeps) {
       const permanent = asPermanent(error);
       if (permanent) {
         log.warn({ reason: permanent.userMessage, cause: causeMessage(permanent) }, "Processing failed permanently");
-        await deps.repo.markFailed(documentId, processingJobId, permanent.userMessage);
+        if (!(await deps.repo.markFailed(documentId, processingJobId, permanent.userMessage))) {
+          log.info("Job had already finished; document left as it is");
+        }
         throw new UnrecoverableError(permanent.userMessage);
       }
       const lastAttempt = job.attemptsMade + 1 >= (job.opts.attempts ?? 1);
       log.warn({ err: errorMessage(error), attempt: job.attemptsMade + 1, lastAttempt }, "Processing attempt failed");
-      if (lastAttempt) await deps.repo.markFailed(documentId, processingJobId, PROCESSING_MESSAGES.failedAfterRetries);
+      if (lastAttempt && !(await deps.repo.markFailed(documentId, processingJobId, PROCESSING_MESSAGES.failedAfterRetries))) {
+        log.info("Job had already finished; document left as it is");
+      }
       throw error;
     }
   };

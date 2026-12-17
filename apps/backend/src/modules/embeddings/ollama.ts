@@ -16,8 +16,10 @@ export interface OllamaOptions {
  *
  * embeddinggemma expects task prompts (model card): documents as "title: none | text: …" and
  * queries as "task: search result | query: …". Other models get the text as is.
- * `truncate: false` makes Ollama reject text longer than the model's context (2,048 tokens for
- * embeddinggemma) instead of silently cutting it; chunks are ~500 tokens, so that never happens.
+ * `truncate: true` is a safety net: chunks are sized to ~500 estimated tokens (D-38), far inside
+ * embeddinggemma's 2,048-token context, but an estimate can be wrong for unusual text (emoji, rare
+ * scripts). Cutting the end of one such chunk is better than failing the whole document, and the
+ * chunk overlap usually repeats what was cut.
  */
 export function createOllamaEmbeddingProvider(options: OllamaOptions): EmbeddingProvider {
   const batchSize = options.batchSize ?? 32;
@@ -34,7 +36,7 @@ export function createOllamaEmbeddingProvider(options: OllamaOptions): Embedding
       response = await doFetch(url, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ model: options.model, input, truncate: false }),
+        body: JSON.stringify({ model: options.model, input, truncate: true }),
         signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (error) {

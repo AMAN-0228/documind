@@ -5,10 +5,23 @@ import { chunkDocument, estimateTokens, splitSentences } from "./chunker.ts";
 const sentence = (tokens: number, tag = "s") => `${tag.padEnd(tokens * 4 - 1, "x")}.`;
 
 describe("estimateTokens", () => {
-  it("is characters / 4, rounded up", () => {
+  it("is characters / 4, rounded up, for Latin text", () => {
     expect(estimateTokens("")).toBe(0);
     expect(estimateTokens("abcd")).toBe(1);
     expect(estimateTokens("abcde")).toBe(2);
+  });
+
+  it("counts each Chinese, Japanese or Korean character and each digit as a token", () => {
+    expect(estimateTokens("日本語")).toBe(3);
+    expect(estimateTokens("ひらがなカタカナ")).toBe(8);
+    expect(estimateTokens("한국어")).toBe(3);
+    expect(estimateTokens("中文")).toBe(2);
+    expect(estimateTokens("2026")).toBe(4);
+    expect(estimateTokens("Total: 2026")).toBe(4 + 2); // 4 digits + "Total: " (7 chars → 2)
+  });
+
+  it("counts a supplementary-plane Han character once", () => {
+    expect(estimateTokens("\u{20000}")).toBe(1);
   });
 });
 
@@ -103,6 +116,31 @@ describe("chunkDocument", () => {
       { pageNumber: 2, text: "Only page two has text." },
     ]);
     expect(chunks).toEqual([expect.objectContaining({ pageStart: 2, pageEnd: 2 })]);
+  });
+
+  it("keeps Chinese and Japanese chunks within the target", () => {
+    const japanese = Array.from({ length: 40 }, (_, i) => `これは${i}番目の文です。東京の天気は晴れでした。`).join("");
+    const chunks = chunkDocument([{ text: japanese }], { targetTokens: 100, overlapTokens: 20 });
+    expect(chunks.length).toBeGreaterThan(5);
+    for (const chunk of chunks) expect(chunk.tokenCount).toBeLessThanOrEqual(100);
+  });
+
+  it("hard-cuts dense text without spaces by token budget, never splitting a surrogate pair", () => {
+    const text = "数".repeat(450) + "😀".repeat(10);
+    const chunks = chunkDocument([{ text }], { targetTokens: 100, overlapTokens: 0 });
+    for (const chunk of chunks) {
+      expect(chunk.tokenCount).toBeLessThanOrEqual(100);
+      expect(chunk.content).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/);
+    }
+    expect(chunks.map((c) => c.content).join("")).toBe(text);
+  });
+
+  it("keeps number-heavy tables within the target", () => {
+    const table = Array.from({ length: 300 }, (_, i) => `${10_000 + i * 7} ${20_000 + i * 13}`).join(" ");
+    const chunks = chunkDocument([{ text: table }]);
+    for (const chunk of chunks) expect(chunk.tokenCount).toBeLessThanOrEqual(500);
+    // ~2,000 characters of digits would be ~2,000 real tokens; chunks must be much smaller.
+    for (const chunk of chunks) expect(chunk.content.length).toBeLessThan(700);
   });
 
   it("refuses an overlap as large as the target", () => {

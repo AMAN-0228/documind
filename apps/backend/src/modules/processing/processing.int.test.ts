@@ -14,6 +14,7 @@ import { createPrismaProcessingRepository, type ProcessingRepository } from "./p
 import { createPrismaSweeperRepository } from "./sweeper.repository.ts";
 
 const db = createTestDb();
+const sweeperRepo = createPrismaSweeperRepository(db);
 const redis = createTestRedis();
 const queue = createDocumentProcessingQueue(redis);
 
@@ -138,6 +139,53 @@ describe("processing (real Postgres)", () => {
     expect(await chunkRows(ids.documentId)).toHaveLength(0);
   });
 
+  it("markFailed leaves a document alone once its job has finished (#1)", async () => {
+    const ids = await seedDocument();
+    await run(ids);
+    const repo = createPrismaProcessingRepository(db);
+    expect(await repo.markFailed(ids.documentId, ids.processingJobId, "late failure")).toBe(false);
+    expect(await db.document.findUniqueOrThrow({ where: { id: ids.documentId } })).toMatchObject({
+      processingStatus: "COMPLETED",
+      processingError: null,
+    });
+    expect(await db.processingJob.findUniqueOrThrow({ where: { id: ids.processingJobId } })).toMatchObject({
+      status: "COMPLETED",
+    });
+  });
+
+  it("never deadlocks when a duplicate run starts while chunks are being written (#2)", async () => {
+    const ids = await seedDocument();
+    const repo = createPrismaProcessingRepository(db);
+    const embedded = Array.from({ length: 300 }, (_, i) => ({
+      index: i,
+      content: `chunk ${i}`,
+      pageStart: null,
+      pageEnd: null,
+      tokenCount: 3,
+      embedding: fakeVector(`chunk ${i}`),
+    }));
+    for (let round = 0; round < 5; round++) {
+      await db.processingJob.update({ where: { id: ids.processingJobId }, data: { status: "PROCESSING" } });
+      // Both lock the document first, then the job; in the old order this pair could deadlock.
+      const results = await Promise.allSettled([
+        repo.completeWithChunks({
+          documentId: ids.documentId,
+          processingJobId: ids.processingJobId,
+          chunks: embedded,
+          embeddingModel: "fake-embedding",
+          embeddingDimensions: 768,
+          pageCount: null,
+        }),
+        repo.markProcessing(ids.documentId, ids.processingJobId),
+        sweeperRepo.replaceJob(
+          { processingJobId: ids.processingJobId, documentId: ids.documentId, status: "PROCESSING", createdAt: new Date() },
+          { maxJobs: 100, failureMessage: "x" },
+        ),
+      ]);
+      expect(results.filter((r) => r.status === "rejected")).toEqual([]);
+    }
+  });
+
   it("marks document and job FAILED together for an empty file", async () => {
     const ids = await seedDocument(" \n\n ");
     await expect(run(ids)).rejects.toThrow(PROCESSING_MESSAGES.noText);
@@ -149,7 +197,6 @@ describe("processing (real Postgres)", () => {
 });
 
 describe("sweeper repository (real Postgres)", () => {
-  const sweeperRepo = createPrismaSweeperRepository(db);
   const old = new Date(Date.now() - 60 * 60_000);
 
   it("finds stale QUEUED and stuck PROCESSING jobs of non-deleted documents only", async () => {
@@ -181,7 +228,7 @@ describe("sweeper repository (real Postgres)", () => {
     await db.document.update({ where: { id: ids.documentId }, data: { processingStatus: "PROCESSING" } });
     const options = { maxJobs: 3, failureMessage: PROCESSING_MESSAGES.failedAfterRetries };
 
-    const candidate = { processingJobId: ids.processingJobId, documentId: ids.documentId, status: "PROCESSING" as const };
+    const candidate = { processingJobId: ids.processingJobId, documentId: ids.documentId, status: "PROCESSING" as const, createdAt: new Date() };
     const first = await sweeperRepo.replaceJob(candidate, options);
     expect(first).toEqual({ replacedBy: expect.any(String) });
     const replacedBy = (first as { replacedBy: string }).replacedBy;
@@ -192,7 +239,7 @@ describe("sweeper repository (real Postgres)", () => {
     // The same stale candidate again is a no-op.
     expect(await sweeperRepo.replaceJob(candidate, options)).toBe("skipped");
 
-    const queued = (processingJobId: string) => ({ processingJobId, documentId: ids.documentId, status: "QUEUED" as const });
+    const queued = (processingJobId: string) => ({ processingJobId, documentId: ids.documentId, status: "QUEUED" as const, createdAt: new Date() });
     const second = (await sweeperRepo.replaceJob(queued(replacedBy), options)) as { replacedBy: string };
     expect(await sweeperRepo.replaceJob(queued(second.replacedBy), options)).toBe("exhausted");
     expect(await db.document.findUniqueOrThrow({ where: { id: ids.documentId } })).toMatchObject({
@@ -200,6 +247,39 @@ describe("sweeper repository (real Postgres)", () => {
       processingError: PROCESSING_MESSAGES.failedAfterRetries,
     });
     expect(await db.processingJob.count({ where: { documentId: ids.documentId } })).toBe(3);
+  });
+
+  it("pages through candidates with a cursor, including ties on created_at (#3)", async () => {
+    const seeded = [];
+    for (let i = 0; i < 5; i++) seeded.push(await seedDocument());
+    // Three share one timestamp, so the cursor must also order by id.
+    const times = [old, old, old, new Date(old.getTime() + 1000), new Date(old.getTime() + 2000)];
+    for (const [i, ids] of seeded.entries()) {
+      await db.processingJob.update({ where: { id: ids.processingJobId }, data: { createdAt: times[i] } });
+    }
+    const input = { queuedBefore: new Date(Date.now() - 60_000), processingBefore: new Date(Date.now() - 60_000), limit: 2 };
+    const seen: string[] = [];
+    let after;
+    for (;;) {
+      const page = await sweeperRepo.findCandidates({ ...input, after });
+      seen.push(...page.map((c) => c.processingJobId));
+      const last = page.at(-1);
+      if (!last || page.length < input.limit) break;
+      after = { createdAt: last.createdAt, processingJobId: last.processingJobId };
+    }
+    expect(seen).toHaveLength(5);
+    expect(new Set(seen).size).toBe(5);
+  });
+
+  it("does not replace the job of a deleted document", async () => {
+    const ids = await seedDocument();
+    await db.document.update({ where: { id: ids.documentId }, data: { deletedAt: new Date() } });
+    const result = await sweeperRepo.replaceJob(
+      { processingJobId: ids.processingJobId, documentId: ids.documentId, status: "QUEUED", createdAt: new Date() },
+      { maxJobs: 3, failureMessage: "x" },
+    );
+    expect(result).toBe("skipped");
+    expect(await db.processingJob.count({ where: { documentId: ids.documentId } })).toBe(1);
   });
 
   it("deletes only expired sessions", async () => {

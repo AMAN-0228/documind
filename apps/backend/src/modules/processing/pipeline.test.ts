@@ -150,6 +150,19 @@ describe("processDocument", () => {
     expect(repo.jobs.get(JOB)!.status).toBe("FAILED");
   });
 
+  it("leaves a document another run already completed alone when this run fails", async () => {
+    await addDocument(Buffer.from("text"));
+    // Another run of the same job completes the document while this one is still embedding.
+    embeddings.embedDocuments = async (texts) => {
+      repo.jobs.get(JOB)!.status = "COMPLETED";
+      repo.documents.get(DOC)!.status = "COMPLETED";
+      throw new EmbeddingError(`rejected ${texts.length}`, false);
+    };
+    await expect(handler()(job())).rejects.toBeInstanceOf(UnrecoverableError);
+    expect(repo.documents.get(DOC)).toMatchObject({ status: "COMPLETED", error: null });
+    expect(repo.jobs.get(JOB)!.status).toBe("COMPLETED");
+  });
+
   it("never shows internal error text to the user", async () => {
     await addDocument(Buffer.from("text"));
     const extract: Extractor = () => Promise.reject(new PermanentProcessingError("Readable reason", { cause: new Error("stack-ish detail") }));

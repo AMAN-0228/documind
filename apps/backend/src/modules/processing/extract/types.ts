@@ -8,6 +8,8 @@ export interface ExtractedDocument {
   pages: ExtractedPage[];
   /** PDF only. */
   pageCount?: number;
+  /** PDF only: pages that couldn't be parsed and were kept as empty text. */
+  unreadablePages?: number[];
 }
 
 /**
