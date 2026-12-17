@@ -1,0 +1,40 @@
+# Decisions log
+
+**Read when:** checking whether something is already decided, or recording a decision. **Owns:** the list of decisions. Details live in the doc named in the last column.
+Rule: don't reverse a Confirmed decision silently. Explain the trade-off and ask the owner (Aman).
+
+| ID | Decision | Status | Details |
+|---|---|---|---|
+| D-01 | Build DocuMind as an AI document-intelligence / RAG app | Confirmed | product/scope.md |
+| D-02 | MVP = upload → processing → semantic retrieval → cited Q&A → chat history | Confirmed | product/scope.md |
+| D-03 | Modular monolith; API and worker are separate processes in one backend codebase | Confirmed | architecture/overview.md |
+| D-04 | Frontend Next.js/React/TS; backend Express/Node/TS | Confirmed | architecture/overview.md |
+| D-05 | PostgreSQL + pgvector; Prisma with raw SQL for vectors | Confirmed | architecture/data-model.md |
+| D-06 | Redis + BullMQ for background processing | Confirmed | flows/upload-processing.md |
+| D-07 | Local filesystem storage for MVP; Cloudflare R2 later | Confirmed | flows/upload-processing.md |
+| D-08 | Ollama for local embeddings | Superseded by D-22 | |
+| D-09 | Gemini for generation; verify free-tier limits and data terms | Direction confirmed; model open | flows/rag-chat.md |
+| D-10 | No collections in MVP | Confirmed | product/roadmap.md |
+| D-11 | No document versioning in MVP | Confirmed | product/roadmap.md |
+| D-12 | Restoring a version creates a new version; history is never rewound | Confirmed | product/roadmap.md |
+| D-13 | Search uses the active version once versioning exists | Confirmed | product/roadmap.md |
+| D-14 | Moving a document between collections never re-processes it | Confirmed | product/roadmap.md |
+| D-15 | Keep a durable `processing_jobs` record; BullMQ only executes | Confirmed | flows/upload-processing.md |
+| D-16 | One personal workspace per user in MVP | Confirmed | architecture/data-model.md |
+| D-17 | SSE streaming for answers, from the first release | Confirmed | flows/rag-chat.md |
+| D-18 | One canonical Markdown context file | Superseded by D-33 | |
+| D-19 | Deletion: hide first, then async cleanup and purge | Confirmed | flows/deletion.md |
+| D-20 | Deleting a collection (later) sets `collection_id` to null | Confirmed | product/roadmap.md |
+| D-21 | Messages and citation snapshots survive source deletion; source shown as unavailable | Confirmed | flows/deletion.md |
+| D-22 | Embeddings: Ollama `embeddinggemma` (768) in dev; `gemini-embedding-001` @768 for the hosted demo in a separate DB; model recorded per document; never mixed | Confirmed | flows/upload-processing.md |
+| D-23 | Phase 2 order: evaluation → hybrid search → reranking, each measured | Confirmed | product/roadmap.md |
+| D-24 | Auth: httpOnly cookie sessions in Postgres (hashed tokens), argon2id, in Express | Confirmed | flows/auth.md |
+| D-25 | Next.js proxies `/api/*` to Express so cookies are same-site | Confirmed | flows/auth.md |
+| D-26 | `documents.processing_status` is user-facing truth; `processing_jobs` is history; updated in one transaction | Confirmed | flows/upload-processing.md |
+| D-27 | BullMQ `jobId` = `processing_jobs.id`; sweeper re-enqueues stale `QUEUED` jobs | Confirmed | flows/upload-processing.md |
+| D-28 | Worker computes first, then replaces chunks + completes in one transaction after re-checking deletion | Confirmed | flows/upload-processing.md |
+| D-29 | LLM sees `[S1]…` labels; server maps and validates; SSE sends tokens then one `citations` event | Confirmed | flows/rag-chat.md |
+| D-30 | Chunks store nullable `page_start`/`page_end` and `workspace_id` (composite FK) | Confirmed | architecture/data-model.md |
+| D-31 | Messages have `status` COMPLETED/FAILED; failed generations kept with partial content | Confirmed | flows/rag-chat.md |
+| D-32 | Repository lives at `~/Documents/documind` | Confirmed | |
+| D-33 | Docs are split into small single-topic files routed from `CLAUDE.md`; `PROJECT_CONTEXT.md` retired | Confirmed (17 Dec 2026) | docs/README.md |

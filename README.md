@@ -2,7 +2,7 @@
 
 Upload documents, ask questions in a chat, and get answers grounded in your documents with page-level citations.
 
-> Status: MVP implementation, Step 1 of 8 (scaffold + database schema). See `docs/PROJECT_CONTEXT.md`. It is the project's source of truth for scope, architecture and decisions.
+> Status: MVP in progress. See [`docs/status.md`](docs/status.md). Design docs are indexed in [`docs/README.md`](docs/README.md); [`CLAUDE.md`](CLAUDE.md) explains how AI assistants should use them.
 
 ## Stack
 
@@ -45,6 +45,7 @@ apps/backend/        Express API + BullMQ worker (one codebase, two entrypoints)
   src/server.ts      API entrypoint
   src/worker.ts      worker entrypoint
 apps/web/            Next.js frontend (Step 7)
-docs/                PROJECT_CONTEXT.md
+docs/                design docs, split by topic (index: docs/README.md)
+.claude/commands/    Claude Code slash commands: /start-step, /wrap-up, /debug
 samples/             public sample documents only
 ```
