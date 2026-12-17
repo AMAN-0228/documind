@@ -38,16 +38,15 @@ export function rateLimitIdentity(ip: string | undefined): string {
   return address;
 }
 
-function isLoopback(address: string | undefined): boolean {
-  if (!address) return false;
-  return address === "::1" || /^(::ffff:)?127\./i.test(address);
-}
-
 /**
- * True for a request from a same-host peer (the Next.js proxy, D-25) that carries no
- * X-Forwarded-For. Its req.ip is then 127.0.0.1, so every such client shares one rate-limit
- * bucket. Expected for local curl; in production it means the proxy isn't setting the header.
+ * True for a request from a trusted proxy (per the app's `trust proxy` setting, TRUST_PROXY) that
+ * carries no X-Forwarded-For. Its req.ip is then the proxy's own address, so every client behind
+ * that proxy shares one rate-limit bucket. Expected for local curl; in production it means the
+ * proxy isn't setting the header.
  */
-export function isUnforwardedLoopback(req: Pick<Request, "socket" | "headers">): boolean {
-  return isLoopback(req.socket.remoteAddress) && !req.headers["x-forwarded-for"];
+export function isUnforwardedFromTrustedProxy(req: Pick<Request, "socket" | "headers" | "app">): boolean {
+  if (req.headers["x-forwarded-for"]) return false;
+  const address = req.socket.remoteAddress;
+  const trust = req.app.get("trust proxy fn") as ((address: string, hop: number) => boolean) | undefined;
+  return address !== undefined && trust !== undefined && trust(address, 0);
 }

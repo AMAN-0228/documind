@@ -38,6 +38,6 @@ Rule: don't reverse a Confirmed decision silently. Explain the trade-off and ask
 | D-31 | Messages have `status` COMPLETED/FAILED; failed generations kept with partial content | Confirmed | flows/rag-chat.md |
 | D-32 | Repository lives at `~/Documents/documind` | Confirmed | |
 | D-33 | Docs are split into small single-topic files routed from `CLAUDE.md`; `PROJECT_CONTEXT.md` retired | Confirmed (17 Dec 2026) | docs/README.md |
-| D-34 | Auth rate limit: 10 per IP + email and 50 per IP; only failed logins count (successes refunded); HMAC-keyed emails; IPv6 by /64; `trust proxy` = loopback | Confirmed (17 Dec 2026) | flows/auth.md |
+| D-34 | Auth rate limit: 10 per IP + email and 50 per IP; only failed logins count (successes refunded); HMAC-keyed emails; IPv6 by /64; `trust proxy` from `TRUST_PROXY` (default loopback; `true` refused) | Confirmed (17 Dec 2026) | flows/auth.md |
 | D-35 | Deny by default: every router mounted after `app.use(requireAuth)` in `createApp` needs a session; unknown routes without a session get 401 | Confirmed (17 Dec 2026) | conventions/backend.md |
 | D-36 | Upload limits (Q3): 20 MB per file, 50 non-deleted documents per user; limit re-checked under a workspace row lock | Confirmed (17 Dec 2026) | flows/upload-processing.md |

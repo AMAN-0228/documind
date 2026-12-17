@@ -2,6 +2,7 @@ import cookieParser from "cookie-parser";
 import express, { type Express } from "express";
 import helmet from "helmet";
 import { pinoHttp } from "pino-http";
+import type { TrustProxy } from "../config/env.ts";
 import { logger } from "../lib/logger.ts";
 import { authRouter } from "../modules/auth/auth.routes.ts";
 import type { AuthService } from "../modules/auth/auth.service.ts";
@@ -22,6 +23,8 @@ export interface AppDeps {
     cookies: CookieConfig;
     /** HMAC key for rate-limit keys (RATE_LIMIT_SECRET). */
     rateLimitSecret: string;
+    /** Express `trust proxy`: peers allowed to set X-Forwarded-For (TRUST_PROXY). */
+    trustProxy: TrustProxy;
   };
   health: HealthChecks;
   auth: {
@@ -44,10 +47,9 @@ export interface AppDeps {
 export function createApp(deps: AppDeps): Express {
   const app = express();
   app.disable("x-powered-by");
-  // The API sits behind the Next.js proxy on the same host (D-25). Trusting only loopback peers means
-  // X-Forwarded-For is honored from the proxy but a direct client can't spoof its IP for rate limiting.
-  // Revisit when the hosted deployment is chosen (open question Q4).
-  app.set("trust proxy", "loopback");
+  // The API sits behind the Next.js proxy (D-25). X-Forwarded-For is honored only from the peers in
+  // TRUST_PROXY (default loopback: same host), so a direct client can't spoof its IP for rate limiting.
+  app.set("trust proxy", deps.config.trustProxy);
 
   app.use(helmet());
   app.use(pinoHttp({ logger, autoLogging: { ignore: (req) => req.url === "/health" } }));

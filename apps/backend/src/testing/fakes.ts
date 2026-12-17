@@ -257,7 +257,7 @@ export function createTestContext(options: TestContextOptions = {}): TestContext
     queue: new FakeProcessingQueue(),
   };
   const deps: AppDeps = {
-    config: { appOrigin: TEST_ORIGIN, cookies: { secure: options.secureCookies ?? false }, rateLimitSecret: TEST_RATE_LIMIT_SECRET },
+    config: { appOrigin: TEST_ORIGIN, cookies: { secure: options.secureCookies ?? false }, rateLimitSecret: TEST_RATE_LIMIT_SECRET, trustProxy: ["loopback"] },
     health: { database: ok, redis: ok },
     auth: { service: new AuthService(repo, sessions), sessions, rateLimiter: limiter },
     documents: {
