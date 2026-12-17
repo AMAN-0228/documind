@@ -35,6 +35,12 @@ Code: `src/modules/processing/` (handler in `pipeline.ts`), wired in `src/worker
 
 Status rule (D-26): document and job status always change in the same transaction.
 
+Shutdown: on SIGTERM/SIGINT the worker stops the sweeper, stops taking jobs and finishes the job in progress before exiting (a 310-page PDF took ~11 s). If it is killed instead, BullMQ re-runs the job and the idempotent write makes that safe.
+
+Known limitations (seen in testing, 18 Dec 2026):
+- Some PDFs map ligature glyphs to the wrong characters in their fonts ("So1ware" for "Software"). Apple's PDFKit extracts the same text, so it's the file, not pdf.js; not fixed (guessing replacements would corrupt correct text).
+- Paragraphs come from line gaps. A PDF whose own lines are broken mid-word (some text-to-PDF converters) keeps those breaks.
+
 ## Errors and retries
 
 - BullMQ: 3 attempts, exponential backoff from 5 s (set in `src/queue/queues.ts`). BullMQ also restarts a job whose worker died (stalled job).

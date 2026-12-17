@@ -1,5 +1,6 @@
 import { Worker } from "bullmq";
 import { getEnv } from "./config/env.ts";
+import { describeError } from "./lib/errors.ts";
 import { logger } from "./lib/logger.ts";
 import { createPrismaClient } from "./lib/prisma.ts";
 import { createRedisConnection, createRequestRedisConnection } from "./lib/redis.ts";
@@ -44,11 +45,15 @@ sweeper.start();
 worker.on("ready", () => logger.info({ queue: DOCUMENT_PROCESSING_QUEUE }, "DocuMind worker ready"));
 // The handler logs the reason; this only records the final state BullMQ reached.
 worker.on("failed", (job, err) =>
-  logger.warn({ jobId: job?.id, attemptsMade: job?.attemptsMade, err: err.message }, "Job failed"),
+  logger.warn({ jobId: job?.id, attemptsMade: job?.attemptsMade, err: describeError(err) }, "Job failed"),
 );
-worker.on("error", (err) => logger.error({ err: err.message }, "Worker error"));
+worker.on("error", (err) => logger.error({ err: describeError(err) }, "Worker error"));
 
+let shuttingDown = false;
 async function shutdown(signal: string) {
+  // Ctrl-C under `tsx watch` delivers SIGINT twice (to the watcher's group and relayed by it).
+  if (shuttingDown) return;
+  shuttingDown = true;
   logger.info({ signal }, "Shutting down worker");
   await sweeper.stop();
   await worker.close(); // waits for in-flight jobs to finish

@@ -1,4 +1,5 @@
 import { Redis } from "ioredis";
+import { describeError } from "./errors.ts";
 import { logger } from "./logger.ts";
 
 /**
@@ -9,7 +10,7 @@ import { logger } from "./logger.ts";
 export function createRedisConnection(redisUrl: string): Redis {
   const connection = new Redis(redisUrl, { maxRetriesPerRequest: null });
   // Without a listener ioredis prints "Unhandled error event" on every reconnect attempt.
-  connection.on("error", (err) => logger.warn({ err: err.message }, "Redis connection error"));
+  connection.on("error", (err) => logger.warn({ err: describeError(err) }, "Redis connection error"));
   return connection;
 }
 
@@ -20,6 +21,6 @@ export function createRedisConnection(redisUrl: string): Redis {
  */
 export function createRequestRedisConnection(redisUrl: string): Redis {
   const connection = new Redis(redisUrl, { maxRetriesPerRequest: 1, enableOfflineQueue: false, connectTimeout: 2_000 });
-  connection.on("error", (err) => logger.warn({ err: err.message }, "Redis connection error"));
+  connection.on("error", (err) => logger.warn({ err: describeError(err) }, "Redis connection error"));
   return connection;
 }

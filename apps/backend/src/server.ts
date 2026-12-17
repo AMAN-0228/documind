@@ -59,9 +59,17 @@ const server = app.listen(env.API_PORT, () => {
   logger.info({ port: env.API_PORT }, "DocuMind API listening");
 });
 
+let shuttingDown = false;
 async function shutdown(signal: string) {
+  // Ctrl-C under `tsx watch` delivers SIGINT twice (to the watcher's group and relayed by it).
+  if (shuttingDown) return;
+  shuttingDown = true;
   logger.info({ signal }, "Shutting down API");
-  server.close();
+  // Stop accepting connections and let requests in progress finish (at most 10 s).
+  await Promise.race([
+    new Promise<void>((resolve) => server.close(() => resolve())),
+    new Promise<void>((resolve) => setTimeout(resolve, 10_000).unref()),
+  ]);
   await Promise.allSettled([prisma.$disconnect(), redis.quit(), processingQueue.close()]);
   process.exit(0);
 }

@@ -25,7 +25,7 @@ Read settings only through `getEnv()`. A new variable goes into the zod schema i
 
 ## Logging
 
-`req.log` inside requests; `logger` elsewhere. Log IDs and counts, never file contents, chunk text, prompts with document text, passwords, tokens or API keys.
+`req.log` inside requests; `logger` elsewhere. Log IDs and counts, never file contents, chunk text, prompts with document text, passwords, tokens or API keys. Log errors as `describeError(err)` (`src/lib/errors.ts`): `err.message` is empty for some errors (a refused connection), and the error object itself can be huge. Every BullMQ `Queue`/`Worker` and Redis connection gets an `error` listener, or the library prints raw errors to the console.
 
 ## Database
 

@@ -1,4 +1,5 @@
 import type { Logger } from "pino";
+import { describeError } from "../../lib/errors.ts";
 import type { DocumentProcessingJobData } from "../../queue/queues.ts";
 import { PROCESSING_MESSAGES } from "./errors.ts";
 import type { SweepCandidate, SweeperRepository } from "./sweeper.repository.ts";
@@ -108,19 +109,19 @@ export function createSweeper(
           await sweepJob(candidate, report);
         } catch (error) {
           report.errors++;
-          log.error({ ...candidate, err: (error as Error).message }, "Sweeping a job failed");
+          log.error({ ...candidate, err: describeError(error) }, "Sweeping a job failed");
         }
       }
     } catch (error) {
       report.errors++;
-      log.error({ err: (error as Error).message }, "Finding stuck jobs failed");
+      log.error({ err: describeError(error) }, "Finding stuck jobs failed");
     }
 
     try {
       report.expiredSessions = await deps.repo.deleteExpiredSessions(at);
     } catch (error) {
       report.errors++;
-      log.error({ err: (error as Error).message }, "Deleting expired sessions failed");
+      log.error({ err: describeError(error) }, "Deleting expired sessions failed");
     }
     return report;
   }

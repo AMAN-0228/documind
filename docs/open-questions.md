@@ -17,4 +17,5 @@ Not decided; this records what constrains the choice.
 - **Set `TRUST_PROXY` for the chosen layout.** The default `loopback` (D-34) assumes Next.js and the API share a machine. Separate containers or servers need the proxy's address or subnet in `TRUST_PROXY`; the rule that the proxy overwrites `X-Forwarded-For` still holds (`flows/auth.md`).
 - **Cookies don't constrain it.** The browser only talks to Next.js (D-25), so any split keeps cookies same-site.
 - **No Ollama on the server.** The hosted demo uses Gemini embeddings in its own database (D-22).
+- **Give the worker time to stop.** On SIGTERM it finishes the job in progress (~11 s for a 310-page PDF), but `docker stop` kills after 10 s by default. Set a longer grace period (e.g. `stop_grace_period: 2m`) for the worker container; a killed job is re-run safely, just wastefully.
 - **Alternative:** Next.js on Vercel, with the API and worker on one container host. Workable, but Vercel's own `X-Forwarded-For` handling and the cross-host proxy need more changes to the IP and trust-proxy setup than a single host.
