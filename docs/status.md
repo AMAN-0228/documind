@@ -33,6 +33,7 @@ MVP implementation. Step 3 code done (PR open); **integration tests have only ru
 - Implemented Step 3 per `plan/step-03-upload.md`; Q3 settled as D-36 (20 MB, 50 non-deleted documents). Added deny-by-default auth (D-35).
 - Beyond the plan: workspace row lock for the limit; fail-fast queue connection with a timeout; DOCX must list `word/document.xml`; 413 `FILE_TOO_LARGE`; UTF-8 file names; `processingError` in document responses.
 - Integration setup also covers Step 2's gaps (register transaction, Redis limiter, refund script) and is the first check that the init migration applies.
+- 18 Dec: `trust proxy` now comes from `TRUST_PROXY` (default loopback; `true` refused); the missing-`X-Forwarded-For` warning covers any trusted proxy (D-34).
 
 ## Blockers / watch items
 
