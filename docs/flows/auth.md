@@ -12,8 +12,11 @@
 - Expired sessions are rejected and deleted when encountered; the sweeper also deletes expired rows (Step 4).
 - Same-site: the browser only talks to Next.js; Next.js proxies `/api/*` to Express (D-25). No CORS in MVP.
 - CSRF: SameSite=Lax plus an `Origin` check. Every non-GET/HEAD request whose `Origin` header is present and not equal to `APP_ORIGIN` gets 403. (The proxy forwards the browser's Origin.)
-- Rate limit (D-34): login and register share two fixed-window counters in Redis, per 15 minutes: 10 attempts per IP + email (email hashed in the key) and 50 attempts per IP (stops spraying many emails). Every attempt counts, not only failures. 429 `RATE_LIMITED` with `Retry-After`. If Redis is down the request fails (500) rather than going unlimited.
-- Client IP: Express `trust proxy` is `loopback`, so `X-Forwarded-For` is honored only from a proxy on the same host. The Next.js proxy (Step 7) **must forward `X-Forwarded-For`**, or every user shares one rate-limit bucket. Revisit with the hosted deployment (Q4).
+- Rate limit (D-34): login and register share two fixed-window counters in Redis, per 15 minutes: 10 attempts per IP + email and 50 attempts per IP (stops spraying many emails). 429 `RATE_LIMITED` with `Retry-After`.
+  - Only failed logins count: hits are counted before the handler (so parallel requests can't slip past) and refunded when login succeeds. Every register attempt counts. After 10 failures even the right password gets 429 until the window ends.
+  - Keys: the email part is HMAC-SHA256 with `RATE_LIMIT_SECRET`, so Redis keys can't be matched against a list of emails. IPv6 clients are grouped by /64; IPv4-mapped addresses count as IPv4.
+  - Redis failure: request-path Redis uses its own connection that fails fast (no offline queue), plus a 1 s timeout per call, so login/register return 500 rather than hanging or going unlimited.
+- Client IP: Express `trust proxy` is `loopback`, so `X-Forwarded-For` is honored only from a proxy on the same host. The Next.js proxy (Step 7) **must set `X-Forwarded-For` to the browser's IP, overwriting any value the client sent**, or every user shares one rate-limit bucket (and a client could choose its own IP). The API logs a warning once per process when a loopback request arrives without the header. Revisit with the hosted deployment (Q4).
 
 ## Registration
 

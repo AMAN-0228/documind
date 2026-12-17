@@ -1,6 +1,6 @@
 import { Router, type Request, type RequestHandler } from "express";
 import { clearSessionCookie, SESSION_COOKIE, setSessionCookie, type CookieConfig } from "../../http/cookies.ts";
-import { rateLimitIdentity } from "../../http/client-ip.ts";
+import { isUnforwardedLoopback, rateLimitIdentity } from "../../http/client-ip.ts";
 import { getAuth } from "../../http/middleware/require-auth.ts";
 import { hashKeyPart, rateLimit, refundRateLimit, type RateLimiter, type RateLimitRule } from "../../http/middleware/rate-limit.ts";
 import { loginSchema, registerSchema } from "./auth.schemas.ts";
@@ -27,8 +27,24 @@ function bodyEmail(req: Request): string | null {
  * an account. See D-34.
  */
 export function authRateLimitRules(keySecret: string): RateLimitRule[] {
+  let warnedUnforwarded = false;
   return [
-    { name: "auth-ip", limit: 50, windowSec: WINDOW_SEC, key: (req) => clientIp(req) },
+    {
+      name: "auth-ip",
+      limit: 50,
+      windowSec: WINDOW_SEC,
+      key: (req) => {
+        // Logged once per process: without X-Forwarded-For all proxied users share one bucket.
+        if (!warnedUnforwarded && isUnforwardedLoopback(req)) {
+          warnedUnforwarded = true;
+          req.log?.warn(
+            "Auth request from loopback without X-Forwarded-For: all such clients share one rate-limit bucket. " +
+              "Expected for local curl; in production the proxy must set X-Forwarded-For (flows/auth.md).",
+          );
+        }
+        return clientIp(req);
+      },
+    },
     {
       name: "auth-ip-email",
       limit: 10,

@@ -1,4 +1,5 @@
 import { isIPv4, isIPv6 } from "node:net";
+import type { Request } from "express";
 
 /** Expands an IPv6 address to its 8 groups, e.g. "2001:db8::1" → ["2001","db8","0",…,"1"]. */
 function ipv6Groups(ip: string): string[] {
@@ -35,4 +36,18 @@ export function rateLimitIdentity(ip: string | undefined): string {
     return `${prefix.join(":")}::/64`;
   }
   return address;
+}
+
+function isLoopback(address: string | undefined): boolean {
+  if (!address) return false;
+  return address === "::1" || /^(::ffff:)?127\./i.test(address);
+}
+
+/**
+ * True for a request from a same-host peer (the Next.js proxy, D-25) that carries no
+ * X-Forwarded-For. Its req.ip is then 127.0.0.1, so every such client shares one rate-limit
+ * bucket. Expected for local curl; in production it means the proxy isn't setting the header.
+ */
+export function isUnforwardedLoopback(req: Pick<Request, "socket" | "headers">): boolean {
+  return isLoopback(req.socket.remoteAddress) && !req.headers["x-forwarded-for"];
 }

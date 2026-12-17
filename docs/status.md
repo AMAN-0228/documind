@@ -30,7 +30,8 @@ MVP implementation. Step 2 done; **next: Step 3 (upload)**, see `plan/step-03-up
 ## Last session (17 Dec 2026)
 
 - Implemented Step 2 per `plan/step-02-auth.md`, plus D-34 (extra per-IP rate limit, `trust proxy` = loopback). Logout always returns 204.
-- `pnpm typecheck && pnpm test` pass (40 unit tests). Test files also typecheck cleanly, though `tsconfig.json` excludes them from `pnpm typecheck`.
+- PR #1 review: fixed six findings (dummy-hash caching, Redis hang, successful logins counted, reversible email hash, IPv6 rotation, unforwarded proxy requests). New required env var `RATE_LIMIT_SECRET`.
+- `pnpm typecheck && pnpm test` pass (60 unit tests). Test files also typecheck cleanly, though `tsconfig.json` excludes them from `pnpm typecheck`.
 - Node 22 lives in `~/.local/node` (not on the default PATH); Docker is still not installed, so the API hasn't been started against a real DB/Redis.
 - First `db:deploy` on the Mac is still unverified (hand-written init migration); if Prisma reports drift, reconcile with `prisma migrate diff` without dropping the HNSW index.
 

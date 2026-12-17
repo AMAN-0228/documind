@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { rateLimitIdentity } from "./client-ip.ts";
+import type { Request } from "express";
+import { isUnforwardedLoopback, rateLimitIdentity } from "./client-ip.ts";
 
 describe("rateLimitIdentity", () => {
   it("keeps IPv4 addresses as they are", () => {
@@ -36,5 +37,21 @@ describe("rateLimitIdentity", () => {
 
   it("falls back to 'unknown' without an address", () => {
     expect(rateLimitIdentity(undefined)).toBe("unknown");
+  });
+});
+
+describe("isUnforwardedLoopback", () => {
+  const req = (remoteAddress: string, xff?: string) =>
+    ({ socket: { remoteAddress }, headers: xff ? { "x-forwarded-for": xff } : {} }) as unknown as Pick<Request, "socket" | "headers">;
+
+  it("flags a loopback peer without X-Forwarded-For", () => {
+    expect(isUnforwardedLoopback(req("127.0.0.1"))).toBe(true);
+    expect(isUnforwardedLoopback(req("::1"))).toBe(true);
+    expect(isUnforwardedLoopback(req("::ffff:127.0.0.1"))).toBe(true);
+  });
+
+  it("does not flag a forwarded loopback request or a remote peer", () => {
+    expect(isUnforwardedLoopback(req("127.0.0.1", "203.0.113.7"))).toBe(false);
+    expect(isUnforwardedLoopback(req("203.0.113.7"))).toBe(false);
   });
 });
