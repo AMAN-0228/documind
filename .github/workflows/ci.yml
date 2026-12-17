@@ -8,9 +8,35 @@ on:
 jobs:
   backend:
     runs-on: ubuntu-latest
+    services:
+      # Same images as docker-compose.yml. The test database is created by the integration setup.
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: documind
+          POSTGRES_PASSWORD: documind
+          POSTGRES_DB: documind
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U documind -d documind"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     env:
-      # Only used by `prisma generate`; tests do not connect to a database yet.
+      # Used by `prisma generate`; integration tests use TEST_DATABASE_URL.
       DATABASE_URL: postgresql://documind:documind@localhost:5432/documind
+      TEST_DATABASE_URL: postgresql://documind:documind@localhost:5432/documind_test
+      TEST_REDIS_URL: redis://localhost:6379/1
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -22,3 +48,4 @@ jobs:
       - run: pnpm --filter @documind/backend db:generate
       - run: pnpm typecheck
       - run: pnpm test
+      - run: pnpm test:int

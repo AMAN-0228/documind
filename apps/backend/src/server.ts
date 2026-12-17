@@ -4,6 +4,11 @@ import { createRedisRateLimiter } from "./http/middleware/rate-limit.ts";
 import { createPrismaAuthRepository } from "./modules/auth/auth.repository.ts";
 import { AuthService } from "./modules/auth/auth.service.ts";
 import { SessionService } from "./modules/auth/session.service.ts";
+import { createPrismaDocumentsRepository } from "./modules/documents/documents.repository.ts";
+import { DocumentsService } from "./modules/documents/documents.service.ts";
+import { LocalStorage } from "./modules/storage/local-storage.ts";
+import { createBullProcessingQueue } from "./queue/enqueue.ts";
+import { createDocumentProcessingQueue } from "./queue/queues.ts";
 import { logger } from "./lib/logger.ts";
 import { createPrismaClient } from "./lib/prisma.ts";
 import { createRequestRedisConnection } from "./lib/redis.ts";
@@ -12,6 +17,9 @@ const env = getEnv();
 const prisma = createPrismaClient(env.DATABASE_URL);
 // Request-path connection: fails fast when Redis is down. BullMQ gets its own connections (Step 3).
 const redis = createRequestRedisConnection(env.REDIS_URL);
+
+// The producer queue gets its own fail-fast connection, so an upload never waits on a down Redis.
+const processingQueue = createDocumentProcessingQueue(createRequestRedisConnection(env.REDIS_URL));
 
 const authRepository = createPrismaAuthRepository(prisma);
 const sessions = new SessionService(authRepository, { ttlDays: env.SESSION_TTL_DAYS });
@@ -26,6 +34,15 @@ const app = createApp({
     service: new AuthService(authRepository, sessions),
     sessions,
     rateLimiter: createRedisRateLimiter(redis),
+  },
+  documents: {
+    service: new DocumentsService({
+      repo: createPrismaDocumentsRepository(prisma),
+      storage: new LocalStorage(env.STORAGE_DIR),
+      queue: createBullProcessingQueue(processingQueue),
+      maxDocuments: env.MAX_DOCUMENTS_PER_USER,
+    }),
+    maxUploadBytes: Math.floor(env.MAX_UPLOAD_MB * 1024 * 1024),
   },
   health: {
     database: async () => {
@@ -44,7 +61,7 @@ const server = app.listen(env.API_PORT, () => {
 async function shutdown(signal: string) {
   logger.info({ signal }, "Shutting down API");
   server.close();
-  await Promise.allSettled([prisma.$disconnect(), redis.quit()]);
+  await Promise.allSettled([prisma.$disconnect(), redis.quit(), processingQueue.close()]);
   process.exit(0);
 }
 process.on("SIGINT", () => void shutdown("SIGINT"));

@@ -6,6 +6,17 @@ import type { AuthRepository, AuthUser, NewSession } from "../modules/auth/auth.
 import { EmailTakenError } from "../modules/auth/auth.repository.ts";
 import { AuthService } from "../modules/auth/auth.service.ts";
 import { SessionService } from "../modules/auth/session.service.ts";
+import {
+  DocumentLimitError,
+  type DocumentsRepository,
+  type DocumentView,
+  type NewDocument,
+} from "../modules/documents/documents.repository.ts";
+import { DocumentsService } from "../modules/documents/documents.service.ts";
+import type { StorageProvider } from "../modules/storage/storage.ts";
+import { assertValidKey } from "../modules/storage/storage.ts";
+import type { ProcessingQueue } from "../queue/enqueue.ts";
+import type { DocumentProcessingJobData } from "../queue/queues.ts";
 
 interface FakeUser extends AuthUser {
   passwordHash: string;
@@ -98,6 +109,116 @@ export class InMemoryRateLimiter implements RateLimiter {
   }
 }
 
+interface FakeDocument extends DocumentView {
+  workspaceId: string;
+  storageKey: string;
+  checksum: string;
+  deletedAt: Date | null;
+}
+interface FakeJob {
+  id: string;
+  documentId: string;
+  status: "QUEUED";
+  queueJobId: string | null;
+}
+
+/** In-memory DocumentsRepository with the same scoping rules as the Prisma one. */
+export class InMemoryDocumentsRepository implements DocumentsRepository {
+  documents: FakeDocument[] = [];
+  jobs: FakeJob[] = [];
+  /** Set to make the next createWithJob fail, as a database error would. */
+  failNextCreate: Error | null = null;
+  private tick = 0;
+
+  private active(workspaceId: string) {
+    return this.documents.filter((d) => d.workspaceId === workspaceId && d.deletedAt === null);
+  }
+
+  private view(doc: FakeDocument): DocumentView {
+    const { workspaceId: _w, storageKey: _s, checksum: _c, deletedAt: _d, ...view } = doc;
+    return view;
+  }
+
+  async countActive(workspaceId: string) {
+    return this.active(workspaceId).length;
+  }
+
+  async findByChecksum(workspaceId: string, checksum: string) {
+    return this.active(workspaceId).find((d) => d.checksum === checksum)?.id ?? null;
+  }
+
+  async createWithJob(doc: NewDocument, maxDocuments: number) {
+    if (this.failNextCreate) {
+      const err = this.failNextCreate;
+      this.failNextCreate = null;
+      throw err;
+    }
+    if (this.active(doc.workspaceId).length >= maxDocuments) throw new DocumentLimitError();
+    const { processingJobId, ...fields } = doc;
+    const created: FakeDocument = {
+      ...fields,
+      processingStatus: "QUEUED",
+      processingError: null,
+      // Strictly increasing so "newest first" is deterministic.
+      createdAt: new Date(Date.UTC(2026, 11, 17) + this.tick++ * 1000),
+      deletedAt: null,
+    };
+    this.documents.push(created);
+    this.jobs.push({ id: processingJobId, documentId: doc.id, status: "QUEUED", queueJobId: null });
+    return this.view(created);
+  }
+
+  async setQueueJobId(processingJobId: string, queueJobId: string) {
+    const job = this.jobs.find((j) => j.id === processingJobId);
+    if (job) job.queueJobId = queueJobId;
+  }
+
+  async list(workspaceId: string) {
+    return this.active(workspaceId)
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+      .map((d) => this.view(d));
+  }
+
+  async get(workspaceId: string, documentId: string) {
+    const doc = this.active(workspaceId).find((d) => d.id === documentId);
+    return doc ? this.view(doc) : null;
+  }
+}
+
+/** StorageProvider in memory, with the same key rules as LocalStorage. */
+export class InMemoryStorage implements StorageProvider {
+  files = new Map<string, Buffer>();
+
+  async write(key: string, bytes: Buffer) {
+    assertValidKey(key);
+    this.files.set(key, Buffer.from(bytes));
+  }
+
+  async read(key: string) {
+    assertValidKey(key);
+    const bytes = this.files.get(key);
+    if (!bytes) throw new Error(`No such file: ${key}`);
+    return bytes;
+  }
+
+  async delete(key: string) {
+    assertValidKey(key);
+    this.files.delete(key);
+  }
+}
+
+/** Records enqueued jobs; set `fail` to simulate Redis being down. */
+export class FakeProcessingQueue implements ProcessingQueue {
+  jobs: DocumentProcessingJobData[] = [];
+  fail: Error | null = null;
+
+  async enqueueProcessing(job: DocumentProcessingJobData) {
+    if (this.fail) throw this.fail;
+    this.jobs.push(job);
+    return job.processingJobId;
+  }
+}
+
 export const TEST_ORIGIN = "http://localhost:3000";
 export const TEST_RATE_LIMIT_SECRET = "test-rate-limit-secret-0123456789abcdef";
 
@@ -107,10 +228,18 @@ export interface TestContext {
   deps: AppDeps;
   repo: InMemoryAuthRepository;
   limiter: InMemoryRateLimiter;
+  documents: { repo: InMemoryDocumentsRepository; storage: InMemoryStorage; queue: FakeProcessingQueue };
   clock: { now: Date; advanceDays(days: number): void };
 }
 
-export function createTestContext(options: { secureCookies?: boolean; ttlDays?: number } = {}): TestContext {
+export interface TestContextOptions {
+  secureCookies?: boolean;
+  ttlDays?: number;
+  maxDocuments?: number;
+  maxUploadBytes?: number;
+}
+
+export function createTestContext(options: TestContextOptions = {}): TestContext {
   const clock = {
     now: new Date(),
     advanceDays(days: number) {
@@ -122,10 +251,19 @@ export function createTestContext(options: { secureCookies?: boolean; ttlDays?: 
   const sessions = new SessionService(repo, { ttlDays: options.ttlDays ?? 7, now });
   const limiter = new InMemoryRateLimiter();
   const ok = async () => {};
+  const documents = {
+    repo: new InMemoryDocumentsRepository(),
+    storage: new InMemoryStorage(),
+    queue: new FakeProcessingQueue(),
+  };
   const deps: AppDeps = {
     config: { appOrigin: TEST_ORIGIN, cookies: { secure: options.secureCookies ?? false }, rateLimitSecret: TEST_RATE_LIMIT_SECRET },
     health: { database: ok, redis: ok },
     auth: { service: new AuthService(repo, sessions), sessions, rateLimiter: limiter },
+    documents: {
+      service: new DocumentsService({ ...documents, maxDocuments: options.maxDocuments ?? 50 }),
+      maxUploadBytes: options.maxUploadBytes ?? 20 * 1024 * 1024,
+    },
   };
-  return { app: createApp(deps), deps, repo, limiter, clock };
+  return { app: createApp(deps), deps, repo, limiter, clock, documents };
 }

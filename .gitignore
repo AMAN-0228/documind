@@ -3,7 +3,10 @@ dist/
 .env
 .env.*
 !.env.example
-storage/
+# Uploaded files (STORAGE_DIR=./storage, relative to where the API runs). Anchored so the
+# src/modules/storage source folder isn't ignored.
+/storage/
+/apps/backend/storage/
 coverage/
 *.log
 .DS_Store

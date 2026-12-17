@@ -6,6 +6,8 @@ import { logger } from "../lib/logger.ts";
 import { authRouter } from "../modules/auth/auth.routes.ts";
 import type { AuthService } from "../modules/auth/auth.service.ts";
 import type { SessionService } from "../modules/auth/session.service.ts";
+import { documentsRouter } from "../modules/documents/documents.routes.ts";
+import type { DocumentsService } from "../modules/documents/documents.service.ts";
 import type { CookieConfig } from "./cookies.ts";
 import { errorHandler, notFoundHandler } from "./middleware/error-handler.ts";
 import { originCheck } from "./middleware/origin-check.ts";
@@ -27,11 +29,17 @@ export interface AppDeps {
     sessions: SessionService;
     rateLimiter: RateLimiter;
   };
+  documents: {
+    service: DocumentsService;
+    /** MAX_UPLOAD_MB in bytes. */
+    maxUploadBytes: number;
+  };
 }
 
 /**
  * Builds the Express app from injected dependencies so tests can run it without real infrastructure.
- * Feature routers (documents, chat) are mounted here as each implementation step lands.
+ * Public routes are mounted first; everything after `app.use(authenticated)` requires a session,
+ * so a new router can't be left public by forgetting requireAuth.
  */
 export function createApp(deps: AppDeps): Express {
   const app = express();
@@ -60,6 +68,10 @@ export function createApp(deps: AppDeps): Express {
       cookies: deps.config.cookies,
     }),
   );
+
+  // ---- Deny by default: every route below requires a session. ----
+  app.use(authenticated);
+  app.use(documentsRouter({ documents: deps.documents.service, maxUploadBytes: deps.documents.maxUploadBytes }));
 
   app.use(notFoundHandler);
   app.use(errorHandler);
