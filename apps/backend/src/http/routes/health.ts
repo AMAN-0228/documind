@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { withTimeout } from "../../lib/timeout.ts";
 
 export interface HealthChecks {
   database: () => Promise<void>;
@@ -9,17 +10,11 @@ const PROBE_TIMEOUT_MS = 2_000;
 
 /** Runs a check with a timeout so a hung dependency cannot hang the health endpoint. */
 async function probe(check: () => Promise<void>): Promise<"ok" | "down"> {
-  let timer: NodeJS.Timeout | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error("timeout")), PROBE_TIMEOUT_MS);
-  });
   try {
-    await Promise.race([check(), timeout]);
+    await withTimeout(check(), PROBE_TIMEOUT_MS, "health probe");
     return "ok";
   } catch {
     return "down";
-  } finally {
-    clearTimeout(timer);
   }
 }
 

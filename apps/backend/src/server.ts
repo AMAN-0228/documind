@@ -6,11 +6,12 @@ import { AuthService } from "./modules/auth/auth.service.ts";
 import { SessionService } from "./modules/auth/session.service.ts";
 import { logger } from "./lib/logger.ts";
 import { createPrismaClient } from "./lib/prisma.ts";
-import { createRedisConnection } from "./lib/redis.ts";
+import { createRequestRedisConnection } from "./lib/redis.ts";
 
 const env = getEnv();
 const prisma = createPrismaClient(env.DATABASE_URL);
-const redis = createRedisConnection(env.REDIS_URL);
+// Request-path connection: fails fast when Redis is down. BullMQ gets its own connections (Step 3).
+const redis = createRequestRedisConnection(env.REDIS_URL);
 
 const authRepository = createPrismaAuthRepository(prisma);
 const sessions = new SessionService(authRepository, { ttlDays: env.SESSION_TTL_DAYS });

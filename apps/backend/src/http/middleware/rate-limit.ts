@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { Request, RequestHandler } from "express";
 import type { Redis } from "ioredis";
 import { AppError } from "../../lib/errors.ts";
+import { withTimeout } from "../../lib/timeout.ts";
 
 export interface RateLimitResult {
   count: number;
@@ -14,14 +15,22 @@ export interface RateLimiter {
   hit(key: string, windowSec: number): Promise<RateLimitResult>;
 }
 
+/** The part of an ioredis client the rate limiter uses; narrow so tests can fake it. */
+export type RateLimitRedis = Pick<Redis, "multi">;
+
 /**
  * Fixed window in Redis: SET NX starts the window with its TTL, INCR counts.
  * In one MULTI so the key can never be left without an expiry.
+ *
+ * Use a connection from createRequestRedisConnection (fails fast when Redis is down); the timeout
+ * is a second guard so a request can never wait on Redis indefinitely.
  */
-export function createRedisRateLimiter(redis: Redis): RateLimiter {
+export function createRedisRateLimiter(redis: RateLimitRedis, options: { timeoutMs?: number } = {}): RateLimiter {
+  const timeoutMs = options.timeoutMs ?? 1_000;
   return {
     async hit(key, windowSec) {
-      const results = await redis.multi().set(key, 0, "EX", windowSec, "NX").incr(key).ttl(key).exec();
+      const exec = redis.multi().set(key, 0, "EX", windowSec, "NX").incr(key).ttl(key).exec();
+      const results = await withTimeout(exec, timeoutMs, "rate limit");
       if (!results) throw new Error("Rate limit transaction was aborted");
       for (const [err] of results) if (err) throw err;
       const count = Number(results[1]?.[1]);
