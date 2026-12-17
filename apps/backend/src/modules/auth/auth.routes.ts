@@ -1,7 +1,7 @@
 import { Router, type Request, type RequestHandler } from "express";
 import { clearSessionCookie, SESSION_COOKIE, setSessionCookie, type CookieConfig } from "../../http/cookies.ts";
 import { getAuth } from "../../http/middleware/require-auth.ts";
-import { hashKeyPart, rateLimit, type RateLimiter, type RateLimitRule } from "../../http/middleware/rate-limit.ts";
+import { hashKeyPart, rateLimit, refundRateLimit, type RateLimiter, type RateLimitRule } from "../../http/middleware/rate-limit.ts";
 import { loginSchema, registerSchema } from "./auth.schemas.ts";
 import type { AuthService } from "./auth.service.ts";
 import type { SessionService } from "./session.service.ts";
@@ -20,7 +20,9 @@ function bodyEmail(req: Request): string | null {
 
 /**
  * Login and register share one budget: 10 per IP + email (slows guessing one account's password)
- * and 50 per IP (slows one client spraying many emails) per 15 minutes. See D-34.
+ * and 50 per IP (slows one client spraying many emails) per 15 minutes. A successful login is
+ * refunded, so only failures count; every register attempt counts, since each success creates
+ * an account. See D-34.
  */
 export const authRateLimitRules: RateLimitRule[] = [
   { name: "auth-ip", limit: 50, windowSec: WINDOW_SEC, key: (req) => clientIp(req) },
@@ -57,6 +59,7 @@ export function authRouter(deps: AuthRouterDeps): Router {
   router.post("/auth/login", limit, async (req, res) => {
     const input = loginSchema.parse(req.body);
     const { user, token, expiresAt } = await deps.auth.login(input);
+    await refundRateLimit(req, res);
     setSessionCookie(res, deps.cookies, token, expiresAt);
     res.status(200).json({ user });
   });

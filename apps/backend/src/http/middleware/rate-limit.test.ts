@@ -7,10 +7,10 @@ import { createRedisRateLimiter, type RateLimitRedis } from "./rate-limit.ts";
 type ExecResult = [Error | null, unknown][] | null;
 
 /** Fakes the MULTI chain: each command returns the chain; exec returns what the test scripts. */
-function fakeRedis(exec: () => Promise<ExecResult>): RateLimitRedis {
+function fakeRedis(exec: () => Promise<ExecResult>, evalFn: (...args: unknown[]) => Promise<unknown> = async () => 0): RateLimitRedis {
   const chain = { set: () => chain, incr: () => chain, ttl: () => chain, exec };
-  // Cast: only the chain methods createRedisRateLimiter calls are implemented.
-  return { multi: () => chain } as unknown as RateLimitRedis;
+  // Cast: only the methods createRedisRateLimiter calls are implemented.
+  return { multi: () => chain, eval: evalFn } as unknown as RateLimitRedis;
 }
 
 const never = () => new Promise<ExecResult>(() => {});
@@ -24,6 +24,15 @@ describe("createRedisRateLimiter", () => {
   it("rejects instead of hanging when Redis never answers", async () => {
     const limiter = createRedisRateLimiter(fakeRedis(never), { timeoutMs: 50 });
     await expect(limiter.hit("k", 900)).rejects.toThrow(/timed out/);
+  });
+
+  it("refunds with a script that never creates an expired key", async () => {
+    const calls: unknown[][] = [];
+    const limiter = createRedisRateLimiter(fakeRedis(never, async (...args) => calls.push(args)));
+    await limiter.refund("rl:auth-ip:1.2.3.4");
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.[0]).toMatch(/EXISTS[\s\S]*DECR/);
+    expect(calls[0]?.slice(1)).toEqual([1, "rl:auth-ip:1.2.3.4"]);
   });
 
   it("propagates a command error", async () => {

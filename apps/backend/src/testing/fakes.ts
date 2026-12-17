@@ -91,6 +91,11 @@ export class InMemoryRateLimiter implements RateLimiter {
     this.counts.set(key, count);
     return { count, resetInSec: windowSec };
   }
+
+  async refund(key: string) {
+    const count = this.counts.get(key);
+    if (count !== undefined) this.counts.set(key, count - 1);
+  }
 }
 
 export const TEST_ORIGIN = "http://localhost:3000";

@@ -213,6 +213,26 @@ describe("rate limiting", () => {
     expect((await login(ctx, "fresh@example.com", "203.0.113.2")).status).toBe(401);
   }, 30_000);
 
+  it("does not count successful logins", async () => {
+    const ctx = createTestContext();
+    await register(ctx);
+    const good = () =>
+      request(ctx.app).post("/auth/login").set("X-Forwarded-For", "203.0.113.1").send({ email: ADA.email, password: ADA.password });
+    for (let i = 0; i < 15; i++) expect((await good()).status).toBe(200);
+  });
+
+  it("still blocks after 10 failures even with successes in between", async () => {
+    const ctx = createTestContext();
+    await register(ctx);
+    const good = () =>
+      request(ctx.app).post("/auth/login").set("X-Forwarded-For", "203.0.113.1").send({ email: ADA.email, password: ADA.password });
+    for (let i = 0; i < 9; i++) expect((await login(ctx, "ada@example.com")).status).toBe(401);
+    expect((await good()).status).toBe(200);
+    expect((await login(ctx, "ada@example.com")).status).toBe(401); // 10th failure
+    expect((await login(ctx, "ada@example.com")).status).toBe(429);
+    expect((await good()).status).toBe(429); // locked: the right password doesn't bypass the limit
+  });
+
   it("never puts raw emails in rate-limit keys", async () => {
     const ctx = createTestContext();
     await login(ctx, "ada@example.com");
