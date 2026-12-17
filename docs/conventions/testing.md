@@ -7,9 +7,9 @@
 | Type | Location | Uses | Runs in CI |
 |---|---|---|---|
 | Unit | `src/**/*.test.ts` | Pure functions, services with fakes, `createApp` with fake deps via supertest | Yes |
-| Integration | `src/**/*.int.test.ts` | Real Postgres + Redis (`documind_test` database) | From Step 3 (CI adds Postgres/Redis service containers then) |
+| Integration | `src/**/*.int.test.ts` | Real Postgres + Redis (`documind_test` database) | Yes (CI service containers: `pgvector/pgvector:pg16`, `redis:7-alpine`) |
 
-Run: `pnpm test` (unit). Integration (once added): `pnpm --filter @documind/backend test:int`, which applies migrations to `documind_test` and truncates tables between tests.
+Run: `pnpm test` (unit) and `pnpm test:int` (integration; needs `docker compose up -d`). The integration setup creates `documind_test` if missing, runs `prisma migrate deploy` on it, and refuses any database whose name doesn't end in `_test`. Tests truncate all tables and flush Redis database 1 between tests; they run one file at a time. Override with `TEST_DATABASE_URL` / `TEST_REDIS_URL`. Test fakes live in `src/testing/fakes.ts`, integration helpers in `src/testing/integration.ts`.
 
 ## Rules
 

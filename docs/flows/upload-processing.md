@@ -5,18 +5,18 @@
 ## Upload (API, Step 3)
 
 1. `requireAuth`.
-2. Multipart upload (`multer` memory storage, limit `MAX_UPLOAD_MB`).
-3. Validate: extension ∈ {pdf, docx, txt}; MIME type matches; file signature: PDF starts with `%PDF-`; DOCX is a ZIP (`PK\x03\x04`); TXT must decode as UTF-8 with no NUL bytes. Reject with 400 `UNSUPPORTED_FILE`.
-4. Enforce `MAX_DOCUMENTS_PER_USER` (count non-deleted documents) → 409 `DOCUMENT_LIMIT`.
+2. Multipart upload (`multer` memory storage, limit `MAX_UPLOAD_MB`, exactly one file in the `file` field, file names decoded as UTF-8). Over the limit → 413 `FILE_TOO_LARGE`; no file, a second file or another field name → 400.
+3. Validate: extension ∈ {pdf, docx, txt}; MIME type matches; file signature: PDF starts with `%PDF-`; DOCX is a ZIP (`PK\x03\x04`) that lists `word/document.xml` (so `.xlsx`/`.zip` don't pass); TXT must decode as UTF-8 with no NUL bytes. Empty files are rejected. Reject with 400 `UNSUPPORTED_FILE`. The stored MIME type is the canonical one for the extension; the file name is cut to its last path segment, stripped of control characters and capped at 255 characters (title = name without extension).
+4. Enforce `MAX_DOCUMENTS_PER_USER` (count non-deleted documents) → 409 `DOCUMENT_LIMIT`. Checked early (cheap) and again inside step 7's transaction after `SELECT … FOR UPDATE` on the workspace row, so parallel uploads can't exceed it.
 5. Compute SHA-256. If a non-deleted document in the workspace has the same checksum, still accept it but include `duplicateOf: <documentId>` in the response.
 6. Generate `documentId`; storage key `workspaces/{workspaceId}/documents/{documentId}/original.{ext}`; write the file through `StorageProvider`.
 7. One transaction: insert `documents` (QUEUED) + `processing_jobs` (QUEUED).
-8. Enqueue with `jobId = processing_jobs.id`, then set `queue_job_id`. If enqueueing fails, log it and still return 201; the sweeper retries (D-27).
+8. Enqueue with `jobId = processing_jobs.id`, then set `queue_job_id`. If enqueueing fails, log it and still return 201; the sweeper retries (D-27). The API's queue uses a fail-fast Redis connection plus a 2 s timeout, so a Redis outage never hangs an upload.
 9. If the DB transaction fails after the file was written, delete the file (best effort).
 
-Response 201: `{ document: { id, title, originalFileName, mimeType, fileSize, processingStatus, createdAt }, duplicateOf? }`.
+Response 201: `{ document: { id, title, originalFileName, mimeType, fileSize, processingStatus, processingError, createdAt }, duplicateOf? }`. `fileSize` is a JSON number (the column is BIGINT).
 
-Other endpoints: `GET /documents` (non-deleted, newest first) and `GET /documents/:id` (404 if not in the user's workspace or deleted).
+Other endpoints: `GET /documents` → `{ documents: [...] }` (non-deleted, newest first; no pagination, at most 50) and `GET /documents/:id` → `{ document }` (404 if not in the user's workspace, deleted, or not a UUID). Same document shape as above.
 
 ## Worker pipeline (Step 4)
 

@@ -40,10 +40,12 @@ describe("GET /health timeout", () => {
 describe("unknown routes and bad input", () => {
   const app = appWith({ database: ok, redis: ok });
 
-  it("returns a JSON 404", async () => {
+  // Deny by default: unknown routes sit behind requireAuth, so without a session they are 401
+  // (which also hides which routes exist). The 404 with a session is tested in documents.routes.test.ts.
+  it("returns a JSON 401 for an unknown route without a session", async () => {
     const res = await request(app).get("/nope");
-    expect(res.status).toBe(404);
-    expect(res.body.error.code).toBe("NOT_FOUND");
+    expect(res.status).toBe(401);
+    expect(res.body.error.code).toBe("UNAUTHORIZED");
   });
 
   it("returns 400 for malformed JSON", async () => {

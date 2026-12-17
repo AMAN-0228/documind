@@ -12,6 +12,7 @@
 
 ## Requests and errors
 
+- Deny by default (D-35): in `createApp`, public routes (health, auth) are mounted before `app.use(authenticated)`; every router mounted after it requires a session. Mount new feature routers there, never above it.
 - Validate every body, param and query with zod; a `ZodError` becomes a 400 `VALIDATION_ERROR` automatically.
 - Throw `AppError` (or the helpers `notFound`, `badRequest`, `unauthorized`, `forbidden`) for expected failures. Anything else becomes a generic 500 and is logged.
 - Error JSON: `{ "error": { "code": "UPPER_SNAKE", "message": "human text", "details"?: … } }`.
@@ -31,6 +32,7 @@ Read settings only through `getEnv()`. A new variable goes into the zod schema i
 - Use transactions (`prisma.$transaction(async (tx) => …)`) whenever more than one row must change together (status updates, registration, the final processing write).
 - Raw SQL only through tagged templates: `$queryRaw\`…${value}…\`` / `$executeRaw`. **Never** `$queryRawUnsafe` with any input.
 - Every query on user data filters by `workspace_id` from `req.auth`.
+- Redis on the request path (rate limiting, enqueueing, health) uses `createRequestRedisConnection` (fails fast, no offline queue) plus a timeout. `createRedisConnection` (BullMQ settings, waits forever) is for workers only.
 
 ## Migrations
 

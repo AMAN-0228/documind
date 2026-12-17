@@ -14,6 +14,7 @@ Extract → normalize → chunk → embed → idempotent write; retries and perm
 - `src/modules/processing/pipeline.ts` (the job handler), `chunks.repository.ts` (raw SQL insert).
 - `src/modules/processing/sweeper.ts`; start it from `worker.ts` with `setInterval`, and stop it on shutdown.
 - Dependencies: `pdfjs-dist`, `mammoth`.
+- Upload only checks DOCX by signature and part name. The worker must guard against zip bombs and oversized extracted text (cap the extracted size; fail the job as permanent).
 
 ## Acceptance
 
