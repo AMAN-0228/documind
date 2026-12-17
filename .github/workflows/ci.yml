@@ -1,0 +1,24 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    env:
+      # Only used by `prisma generate`; tests do not connect to a database yet.
+      DATABASE_URL: postgresql://documind:documind@localhost:5432/documind
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @documind/backend db:generate
+      - run: pnpm typecheck
+      - run: pnpm test

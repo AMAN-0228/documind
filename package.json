@@ -1,0 +1,13 @@
+{
+  "name": "documind",
+  "private": true,
+  "packageManager": "pnpm@10.28.0",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "dev:api": "pnpm --filter @documind/backend dev:api",
+    "dev:worker": "pnpm --filter @documind/backend dev:worker",
+    "db:migrate": "pnpm --filter @documind/backend db:migrate",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test"
+  }
+}

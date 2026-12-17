@@ -1,0 +1,197 @@
+// DocuMind MVP schema. See docs/PROJECT_CONTEXT.md, Section 6.
+// This file is authoritative for columns, types, constraints and indexes.
+//
+// pgvector notes:
+// - The `vector` extension and the HNSW index on document_chunks.embedding are created
+//   in hand-written SQL inside the migrations (Prisma cannot express them).
+// - Prisma cannot read or write `vector` columns: all chunk inserts and similarity
+//   queries use raw SQL (see src/modules/retrieval, added in Step 5).
+// - If `prisma migrate dev` ever proposes `DROP INDEX "document_chunks_embedding_hnsw_idx"`,
+//   delete that line from the generated migration before applying it.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum WorkspaceType {
+  PERSONAL
+}
+
+enum ProcessingStatus {
+  QUEUED
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+enum MessageRole {
+  USER
+  ASSISTANT
+}
+
+enum MessageStatus {
+  COMPLETED
+  FAILED
+}
+
+model User {
+  id           String   @id @default(uuid()) @db.Uuid
+  /// Always stored trimmed and lower-cased by the auth service.
+  email        String   @unique
+  passwordHash String   @map("password_hash")
+  name         String
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  workspace     Workspace?
+  sessions      Session[]
+  conversations Conversation[]
+
+  @@map("users")
+}
+
+model Session {
+  id         String   @id @default(uuid()) @db.Uuid
+  userId     String   @map("user_id") @db.Uuid
+  /// SHA-256 hex of the random session token. The raw token only lives in the cookie.
+  tokenHash  String   @unique @map("token_hash")
+  expiresAt  DateTime @map("expires_at") @db.Timestamptz(3)
+  lastSeenAt DateTime @default(now()) @map("last_seen_at") @db.Timestamptz(3)
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("sessions")
+}
+
+model Workspace {
+  id        String        @id @default(uuid()) @db.Uuid
+  /// Unique: one personal workspace per user in MVP (D-16).
+  createdBy String        @unique @map("created_by") @db.Uuid
+  name      String
+  type      WorkspaceType @default(PERSONAL)
+  createdAt DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  creator       User           @relation(fields: [createdBy], references: [id], onDelete: Restrict)
+  documents     Document[]
+  conversations Conversation[]
+
+  @@map("workspaces")
+}
+
+model Document {
+  id                  String           @id @default(uuid()) @db.Uuid
+  workspaceId         String           @map("workspace_id") @db.Uuid
+  title               String
+  /// Relative storage key, e.g. workspaces/{workspaceId}/documents/{documentId}/original.pdf
+  storageKey          String           @unique @map("storage_key")
+  originalFileName    String           @map("original_file_name")
+  mimeType            String           @map("mime_type")
+  fileSize            BigInt           @map("file_size")
+  /// SHA-256 hex of the file bytes.
+  checksum            String
+  processingStatus    ProcessingStatus @default(QUEUED) @map("processing_status")
+  processingError     String?          @map("processing_error")
+  /// Which embedding model indexed this document (D-22). Null until processed.
+  embeddingModel      String?          @map("embedding_model")
+  embeddingDimensions Int?             @map("embedding_dimensions")
+  /// PDF only; null for DOCX/TXT.
+  pageCount           Int?             @map("page_count")
+  createdAt           DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+  /// Soft delete: set first, then async cleanup purges the row (Section 7).
+  deletedAt           DateTime?        @map("deleted_at") @db.Timestamptz(3)
+
+  workspace      Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  chunks         DocumentChunk[]
+  processingJobs ProcessingJob[]
+
+  /// Target for the composite FK from document_chunks, which guarantees
+  /// chunk.workspace_id always equals its document's workspace_id (D-30).
+  @@unique([id, workspaceId])
+  @@index([workspaceId, deletedAt])
+  @@index([workspaceId, checksum])
+  @@map("documents")
+}
+
+model DocumentChunk {
+  id          String                       @id @default(uuid()) @db.Uuid
+  documentId  String                       @map("document_id") @db.Uuid
+  /// Copied from the document for fast filtered retrieval; enforced by the composite FK.
+  workspaceId String                       @map("workspace_id") @db.Uuid
+  chunkIndex  Int                          @map("chunk_index")
+  content     String
+  /// PDF page range; null for DOCX/TXT (D-30).
+  pageStart   Int?                         @map("page_start")
+  pageEnd     Int?                         @map("page_end")
+  tokenCount  Int                          @map("token_count")
+  /// 768 dimensions: embeddinggemma (dev) or gemini-embedding-001 @768 (demo). Never mixed.
+  embedding   Unsupported("vector(768)")
+  createdAt   DateTime                     @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  document Document @relation(fields: [documentId, workspaceId], references: [id, workspaceId], onDelete: Cascade)
+
+  @@unique([documentId, chunkIndex])
+  @@index([workspaceId])
+  @@map("document_chunks")
+}
+
+model ProcessingJob {
+  id           String           @id @default(uuid()) @db.Uuid
+  documentId   String           @map("document_id") @db.Uuid
+  /// Equals this row's id when enqueued (D-27); null until enqueue succeeds.
+  queueJobId   String?          @map("queue_job_id")
+  status       ProcessingStatus @default(QUEUED)
+  attempts     Int              @default(0)
+  errorMessage String?          @map("error_message")
+  startedAt    DateTime?        @map("started_at") @db.Timestamptz(3)
+  completedAt  DateTime?        @map("completed_at") @db.Timestamptz(3)
+  createdAt    DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  document Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@index([documentId, createdAt])
+  @@index([status, createdAt])
+  @@map("processing_jobs")
+}
+
+model Conversation {
+  id          String   @id @default(uuid()) @db.Uuid
+  workspaceId String   @map("workspace_id") @db.Uuid
+  userId      String   @map("user_id") @db.Uuid
+  title       String
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages  Message[]
+
+  @@index([workspaceId, userId, updatedAt])
+  @@map("conversations")
+}
+
+model Message {
+  id             String        @id @default(uuid()) @db.Uuid
+  conversationId String        @map("conversation_id") @db.Uuid
+  role           MessageRole
+  content        String
+  status         MessageStatus @default(COMPLETED)
+  /// Validated citation snapshots (Section 5 notes). Not a live FK.
+  citations      Json          @default("[]") @db.JsonB
+  createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId, createdAt, id])
+  @@map("messages")
+}

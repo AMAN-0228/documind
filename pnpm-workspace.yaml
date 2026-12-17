@@ -1,0 +1,7 @@
+packages:
+  - "apps/*"
+onlyBuiltDependencies:
+  - "@prisma/engines"
+  - prisma
+  - argon2
+  - esbuild
