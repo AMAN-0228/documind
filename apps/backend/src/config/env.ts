@@ -1,3 +1,4 @@
+import { isIP } from "node:net";
 import { z } from "zod";
 
 /**
@@ -9,6 +10,18 @@ const EnvSchema = z.object({
   LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace"]).default("info"),
   API_PORT: z.coerce.number().int().positive().default(4000),
   APP_ORIGIN: z.url(),
+  // Which peers may set X-Forwarded-For (the client IP used for rate limiting). See parseTrustProxy.
+  TRUST_PROXY: z
+    .string()
+    .default("loopback")
+    .transform((value, ctx) => {
+      try {
+        return parseTrustProxy(value);
+      } catch (error) {
+        ctx.addIssue({ code: "custom", message: (error as Error).message });
+        return z.NEVER;
+      }
+    }),
 
   DATABASE_URL: z.string().startsWith("postgres"),
   REDIS_URL: z.string().startsWith("redis"),
@@ -32,6 +45,42 @@ const EnvSchema = z.object({
 });
 
 export type Env = z.infer<typeof EnvSchema>;
+
+/** Express's `trust proxy` value: a list of addresses/subnets, or a number of proxy hops. */
+export type TrustProxy = string[] | number;
+
+const TRUST_PROXY_PRESETS = new Set(["loopback", "linklocal", "uniquelocal"]);
+
+/**
+ * Parses TRUST_PROXY into a value for Express's `trust proxy` setting.
+ * - A comma-separated list of IPs, CIDR subnets and Express presets (loopback, linklocal,
+ *   uniquelocal), e.g. "loopback, 10.0.0.0/8". X-Forwarded-For is honored only from these peers.
+ * - A whole number of proxy hops, e.g. "1" (one proxy in front, whatever its address). Only safe
+ *   when every request really passes through that many proxies; "0" trusts no one.
+ * "true" (trust everyone) is refused: any client could then choose its own IP and dodge rate limits.
+ */
+export function parseTrustProxy(raw: string): TrustProxy {
+  const value = raw.trim();
+  if (/^\d+$/.test(value)) return Number(value);
+  if (/^(true|false)$/i.test(value)) {
+    throw new Error('TRUST_PROXY must list proxy addresses or a hop count; "true"/"false" are not accepted');
+  }
+  const entries = value.split(",").map((entry) => entry.trim());
+  for (const entry of entries) {
+    if (!isTrustEntry(entry)) throw new Error(`TRUST_PROXY has an invalid entry: "${entry}"`);
+  }
+  return entries;
+}
+
+function isTrustEntry(entry: string): boolean {
+  if (TRUST_PROXY_PRESETS.has(entry)) return true;
+  const [address = "", prefix, extra] = entry.split("/");
+  const version = isIP(address);
+  if (!version || extra !== undefined) return false;
+  if (prefix === undefined) return true;
+  if (!/^\d+$/.test(prefix)) return false;
+  return Number(prefix) <= (version === 4 ? 32 : 128);
+}
 
 /** The placeholder in .env.example; fine for development, refused in production. */
 export const EXAMPLE_RATE_LIMIT_SECRET = "dev-only-rate-limit-secret-change-me-0000";

@@ -16,7 +16,7 @@ Not decided; this records what constrains the choice.
 
 - **Processes are not servers.** D-03 makes web, API and worker separate processes. They can share one machine or be split. At demo scale splitting adds cost and moving parts for no benefit, and moving the worker out later is only a deployment change.
 - **API and worker share files until R2.** With local storage (D-07) the API saves uploads and the worker reads them from the same disk, so they can't run on different machines until storage moves to R2 (planned for the hosted demo in `product/roadmap.md`).
-- **`trust proxy` must change.** It is `loopback` (D-34), which assumes Next.js and the API are on the same machine. Separate containers, separate servers or Vercel all break that. Set it to the proxy's actual network, and keep the rule that the proxy overwrites `X-Forwarded-For` (`flows/auth.md`).
+- **Set `TRUST_PROXY` for the chosen layout.** The default `loopback` (D-34) assumes Next.js and the API share a machine. Separate containers or servers need the proxy's address or subnet in `TRUST_PROXY`; the rule that the proxy overwrites `X-Forwarded-For` still holds (`flows/auth.md`).
 - **Cookies don't constrain it.** The browser only talks to Next.js (D-25), so any split keeps cookies same-site.
 - **No Ollama on the server.** The hosted demo uses Gemini embeddings in its own database (D-22).
 - **Alternative:** Next.js on Vercel, with the API and worker on one container host. Workable, but Vercel's own `X-Forwarded-For` handling and the cross-host proxy need more changes to the IP and trust-proxy setup than a single host.

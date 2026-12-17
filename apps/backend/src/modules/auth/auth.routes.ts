@@ -1,6 +1,6 @@
 import { Router, type Request, type RequestHandler } from "express";
 import { clearSessionCookie, SESSION_COOKIE, setSessionCookie, type CookieConfig } from "../../http/cookies.ts";
-import { isUnforwardedLoopback, rateLimitIdentity } from "../../http/client-ip.ts";
+import { isUnforwardedFromTrustedProxy, rateLimitIdentity } from "../../http/client-ip.ts";
 import { getAuth } from "../../http/middleware/require-auth.ts";
 import { hashKeyPart, rateLimit, refundRateLimit, type RateLimiter, type RateLimitRule } from "../../http/middleware/rate-limit.ts";
 import { loginSchema, registerSchema } from "./auth.schemas.ts";
@@ -35,11 +35,11 @@ export function authRateLimitRules(keySecret: string): RateLimitRule[] {
       windowSec: WINDOW_SEC,
       key: (req) => {
         // Logged once per process: without X-Forwarded-For all proxied users share one bucket.
-        if (!warnedUnforwarded && isUnforwardedLoopback(req)) {
+        if (!warnedUnforwarded && isUnforwardedFromTrustedProxy(req)) {
           warnedUnforwarded = true;
           req.log?.warn(
-            "Auth request from loopback without X-Forwarded-For: all such clients share one rate-limit bucket. " +
-              "Expected for local curl; in production the proxy must set X-Forwarded-For (flows/auth.md).",
+            "Auth request from a trusted proxy (TRUST_PROXY) without X-Forwarded-For: all such clients share one " +
+              "rate-limit bucket. Expected for local curl; in production the proxy must set X-Forwarded-For (flows/auth.md).",
           );
         }
         return clientIp(req);
