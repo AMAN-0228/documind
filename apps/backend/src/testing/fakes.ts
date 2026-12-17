@@ -99,6 +99,7 @@ export class InMemoryRateLimiter implements RateLimiter {
 }
 
 export const TEST_ORIGIN = "http://localhost:3000";
+export const TEST_RATE_LIMIT_SECRET = "test-rate-limit-secret-0123456789abcdef";
 
 export interface TestContext {
   app: Express;
@@ -122,7 +123,7 @@ export function createTestContext(options: { secureCookies?: boolean; ttlDays?: 
   const limiter = new InMemoryRateLimiter();
   const ok = async () => {};
   const deps: AppDeps = {
-    config: { appOrigin: TEST_ORIGIN, cookies: { secure: options.secureCookies ?? false } },
+    config: { appOrigin: TEST_ORIGIN, cookies: { secure: options.secureCookies ?? false }, rateLimitSecret: TEST_RATE_LIMIT_SECRET },
     health: { database: ok, redis: ok },
     auth: { service: new AuthService(repo, sessions), sessions, rateLimiter: limiter },
   };

@@ -18,6 +18,8 @@ export interface AppDeps {
     /** The browser-facing origin (Next.js). Non-GET requests from any other Origin get 403. */
     appOrigin: string;
     cookies: CookieConfig;
+    /** HMAC key for rate-limit keys (RATE_LIMIT_SECRET). */
+    rateLimitSecret: string;
   };
   health: HealthChecks;
   auth: {
@@ -53,6 +55,7 @@ export function createApp(deps: AppDeps): Express {
       auth: deps.auth.service,
       sessions: deps.auth.sessions,
       rateLimiter: deps.auth.rateLimiter,
+      rateLimitSecret: deps.config.rateLimitSecret,
       requireAuth: authenticated,
       cookies: deps.config.cookies,
     }),

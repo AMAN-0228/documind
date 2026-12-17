@@ -1,6 +1,8 @@
 import request from "supertest";
 import { describe, expect, it } from "vitest";
-import { createTestContext, TEST_ORIGIN, type TestContext } from "../../testing/fakes.ts";
+import { createHash } from "node:crypto";
+import { hashKeyPart } from "../../http/middleware/rate-limit.ts";
+import { createTestContext, TEST_ORIGIN, TEST_RATE_LIMIT_SECRET, type TestContext } from "../../testing/fakes.ts";
 
 const ADA = { email: "Ada@Example.com ", password: "analytical-engine", name: "Ada" };
 
@@ -233,10 +235,14 @@ describe("rate limiting", () => {
     expect((await good()).status).toBe(429); // locked: the right password doesn't bypass the limit
   });
 
-  it("never puts raw emails in rate-limit keys", async () => {
+  it("keys emails with an HMAC, not the raw or plainly hashed email", async () => {
     const ctx = createTestContext();
     await login(ctx, "ada@example.com");
-    expect([...ctx.limiter.counts.keys()].join(" ")).not.toContain("ada@");
+    const keys = [...ctx.limiter.counts.keys()].join(" ");
+    const plainSha = createHash("sha256").update("ada@example.com").digest("hex").slice(0, 32);
+    expect(keys).not.toContain("ada@");
+    expect(keys).not.toContain(plainSha);
+    expect(keys).toContain(hashKeyPart("ada@example.com", TEST_RATE_LIMIT_SECRET));
   });
 
   it("applies to register too", async () => {

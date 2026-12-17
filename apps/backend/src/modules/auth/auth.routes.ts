@@ -24,30 +24,33 @@ function bodyEmail(req: Request): string | null {
  * refunded, so only failures count; every register attempt counts, since each success creates
  * an account. See D-34.
  */
-export const authRateLimitRules: RateLimitRule[] = [
-  { name: "auth-ip", limit: 50, windowSec: WINDOW_SEC, key: (req) => clientIp(req) },
-  {
-    name: "auth-ip-email",
-    limit: 10,
-    windowSec: WINDOW_SEC,
-    key: (req) => {
-      const email = bodyEmail(req);
-      return email ? `${clientIp(req)}:${hashKeyPart(email)}` : null;
+export function authRateLimitRules(keySecret: string): RateLimitRule[] {
+  return [
+    { name: "auth-ip", limit: 50, windowSec: WINDOW_SEC, key: (req) => clientIp(req) },
+    {
+      name: "auth-ip-email",
+      limit: 10,
+      windowSec: WINDOW_SEC,
+      key: (req) => {
+        const email = bodyEmail(req);
+        return email ? `${clientIp(req)}:${hashKeyPart(email, keySecret)}` : null;
+      },
     },
-  },
-];
+  ];
+}
 
 export interface AuthRouterDeps {
   auth: AuthService;
   sessions: SessionService;
   rateLimiter: RateLimiter;
+  rateLimitSecret: string;
   requireAuth: RequestHandler;
   cookies: CookieConfig;
 }
 
 export function authRouter(deps: AuthRouterDeps): Router {
   const router = Router();
-  const limit = rateLimit(deps.rateLimiter, authRateLimitRules);
+  const limit = rateLimit(deps.rateLimiter, authRateLimitRules(deps.rateLimitSecret));
 
   router.post("/auth/register", limit, async (req, res) => {
     const input = registerSchema.parse(req.body);

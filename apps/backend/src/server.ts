@@ -20,6 +20,7 @@ const app = createApp({
   config: {
     appOrigin: env.APP_ORIGIN,
     cookies: { secure: env.NODE_ENV === "production" },
+    rateLimitSecret: env.RATE_LIMIT_SECRET,
   },
   auth: {
     service: new AuthService(authRepository, sessions),

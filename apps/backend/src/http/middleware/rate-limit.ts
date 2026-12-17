@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHmac } from "node:crypto";
 import type { Request, RequestHandler, Response } from "express";
 import type { Redis } from "ioredis";
 import { AppError } from "../../lib/errors.ts";
@@ -101,7 +101,10 @@ export async function refundRateLimit(req: Request, res: Response): Promise<void
   }
 }
 
-/** Hashed so Redis keys don't hold raw email addresses. */
-export function hashKeyPart(value: string): string {
-  return createHash("sha256").update(value).digest("hex").slice(0, 32);
+/**
+ * Keyed hash so Redis keys don't hold email addresses. A plain hash could be reversed by
+ * hashing a list of candidate emails; without the secret that isn't possible.
+ */
+export function hashKeyPart(value: string, secret: string): string {
+  return createHmac("sha256", secret).update(value).digest("hex").slice(0, 32);
 }
