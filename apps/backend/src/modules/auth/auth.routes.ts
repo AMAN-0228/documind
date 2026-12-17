@@ -1,5 +1,6 @@
 import { Router, type Request, type RequestHandler } from "express";
 import { clearSessionCookie, SESSION_COOKIE, setSessionCookie, type CookieConfig } from "../../http/cookies.ts";
+import { rateLimitIdentity } from "../../http/client-ip.ts";
 import { getAuth } from "../../http/middleware/require-auth.ts";
 import { hashKeyPart, rateLimit, refundRateLimit, type RateLimiter, type RateLimitRule } from "../../http/middleware/rate-limit.ts";
 import { loginSchema, registerSchema } from "./auth.schemas.ts";
@@ -8,8 +9,9 @@ import type { SessionService } from "./session.service.ts";
 
 const WINDOW_SEC = 15 * 60;
 
+/** IPv4 address, or the IPv6 /64, that this request is rate-limited under. */
 function clientIp(req: Request): string {
-  return req.ip ?? "unknown";
+  return rateLimitIdentity(req.ip);
 }
 
 /** Best-effort email from the raw body, normalized like the schema. Runs before validation. */

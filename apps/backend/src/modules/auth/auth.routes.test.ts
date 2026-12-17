@@ -215,6 +215,13 @@ describe("rate limiting", () => {
     expect((await login(ctx, "fresh@example.com", "203.0.113.2")).status).toBe(401);
   }, 30_000);
 
+  it("treats IPv6 addresses in one /64 as one client", async () => {
+    const ctx = createTestContext();
+    for (let i = 0; i < 10; i++) expect((await login(ctx, "ada@example.com", `2001:db8:1:2::${i + 1}`)).status).toBe(401);
+    expect((await login(ctx, "ada@example.com", "2001:db8:1:2:abcd::99")).status).toBe(429);
+    expect((await login(ctx, "ada@example.com", "2001:db8:1:3::1")).status).toBe(401); // another /64
+  });
+
   it("does not count successful logins", async () => {
     const ctx = createTestContext();
     await register(ctx);
