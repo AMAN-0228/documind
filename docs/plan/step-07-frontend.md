@@ -9,6 +9,7 @@ Next.js App Router app with Tailwind (+ shadcn/ui): `/login`, `/register`, `/doc
 ## Rules
 
 - `/api/*` rewrites to the Express API (`next.config` rewrites) so cookies are same-site (D-25).
+- The proxy must overwrite `X-Forwarded-For` with the browser's IP (not append to a client-sent value); check it with a test. Without it auth rate limiting breaks; see "Client IP" in `flows/auth.md`.
 - Read SSE with `fetch` + `ReadableStream` (POST), not EventSource.
 - Server components check the session through `/api/auth/me`; redirect to `/login` when it returns 401.
 - No direct DB access from Next.js. The Express API is the only backend.

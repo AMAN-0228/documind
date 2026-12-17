@@ -12,7 +12,11 @@
 - Expired sessions are rejected and deleted when encountered; the sweeper also deletes expired rows (Step 4).
 - Same-site: the browser only talks to Next.js; Next.js proxies `/api/*` to Express (D-25). No CORS in MVP.
 - CSRF: SameSite=Lax plus an `Origin` check. Every non-GET/HEAD request whose `Origin` header is present and not equal to `APP_ORIGIN` gets 403. (The proxy forwards the browser's Origin.)
-- Rate limit: login and register, 10 attempts per 15 minutes per IP + email, in Redis (simple fixed-window counter). 429 when exceeded.
+- Rate limit (D-34): login and register share two fixed-window counters in Redis, per 15 minutes: 10 attempts per IP + email and 50 attempts per IP (stops spraying many emails). 429 `RATE_LIMITED` with `Retry-After`.
+  - Only failed logins count: hits are counted before the handler (so parallel requests can't slip past) and refunded when login succeeds. Every register attempt counts. After 10 failures even the right password gets 429 until the window ends.
+  - Keys: the email part is HMAC-SHA256 with `RATE_LIMIT_SECRET`, so Redis keys can't be matched against a list of emails. IPv6 clients are grouped by /64; IPv4-mapped addresses count as IPv4.
+  - Redis failure: request-path Redis uses its own connection that fails fast (no offline queue), plus a 1 s timeout per call, so login/register return 500 rather than hanging or going unlimited.
+- Client IP: Express `trust proxy` is `loopback`, so `X-Forwarded-For` is honored only from a proxy on the same host. The Next.js proxy (Step 7) **must set `X-Forwarded-For` to the browser's IP, overwriting any value the client sent**, or every user shares one rate-limit bucket (and a client could choose its own IP). The API logs a warning once per process when a loopback request arrives without the header. Revisit with the hosted deployment (Q4).
 
 ## Registration
 
@@ -33,7 +37,7 @@ Reads the cookie → hashes it → loads the session + user + workspace in one q
 |---|---|---|---|
 | POST | `/auth/register` | `{ email, password, name }` | 201 `{ user }` + cookie |
 | POST | `/auth/login` | `{ email, password }` | 200 `{ user }` + cookie |
-| POST | `/auth/logout` | none | 204; deletes the session row, clears the cookie |
+| POST | `/auth/logout` | none | 204; deletes the session row, clears the cookie. Not behind `requireAuth`: also 204 with no or a stale cookie |
 | GET | `/auth/me` | none | 200 `{ user, workspace }` or 401 |
 
 `user` = `{ id, email, name }`. Paths are relative to the Express app; the browser calls them as `/api/auth/...` through the Next.js proxy.

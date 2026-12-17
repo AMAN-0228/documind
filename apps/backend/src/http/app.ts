@@ -3,28 +3,63 @@ import express, { type Express } from "express";
 import helmet from "helmet";
 import { pinoHttp } from "pino-http";
 import { logger } from "../lib/logger.ts";
+import { authRouter } from "../modules/auth/auth.routes.ts";
+import type { AuthService } from "../modules/auth/auth.service.ts";
+import type { SessionService } from "../modules/auth/session.service.ts";
+import type { CookieConfig } from "./cookies.ts";
 import { errorHandler, notFoundHandler } from "./middleware/error-handler.ts";
+import { originCheck } from "./middleware/origin-check.ts";
+import type { RateLimiter } from "./middleware/rate-limit.ts";
+import { requireAuth } from "./middleware/require-auth.ts";
 import { healthRouter, type HealthChecks } from "./routes/health.ts";
 
 export interface AppDeps {
+  config: {
+    /** The browser-facing origin (Next.js). Non-GET requests from any other Origin get 403. */
+    appOrigin: string;
+    cookies: CookieConfig;
+    /** HMAC key for rate-limit keys (RATE_LIMIT_SECRET). */
+    rateLimitSecret: string;
+  };
   health: HealthChecks;
+  auth: {
+    service: AuthService;
+    sessions: SessionService;
+    rateLimiter: RateLimiter;
+  };
 }
 
 /**
  * Builds the Express app from injected dependencies so tests can run it without real infrastructure.
- * Feature routers (auth, documents, chat) are mounted here as each implementation step lands.
+ * Feature routers (documents, chat) are mounted here as each implementation step lands.
  */
 export function createApp(deps: AppDeps): Express {
   const app = express();
   app.disable("x-powered-by");
-  app.set("trust proxy", 1); // behind the Next.js proxy (D-25)
+  // The API sits behind the Next.js proxy on the same host (D-25). Trusting only loopback peers means
+  // X-Forwarded-For is honored from the proxy but a direct client can't spoof its IP for rate limiting.
+  // Revisit when the hosted deployment is chosen (open question Q4).
+  app.set("trust proxy", "loopback");
 
   app.use(helmet());
   app.use(pinoHttp({ logger, autoLogging: { ignore: (req) => req.url === "/health" } }));
+  app.use(originCheck(deps.config.appOrigin));
   app.use(express.json({ limit: "1mb" }));
   app.use(cookieParser());
 
   app.use(healthRouter(deps.health));
+
+  const authenticated = requireAuth(deps.auth.sessions, deps.config.cookies);
+  app.use(
+    authRouter({
+      auth: deps.auth.service,
+      sessions: deps.auth.sessions,
+      rateLimiter: deps.auth.rateLimiter,
+      rateLimitSecret: deps.config.rateLimitSecret,
+      requireAuth: authenticated,
+      cookies: deps.config.cookies,
+    }),
+  );
 
   app.use(notFoundHandler);
   app.use(errorHandler);

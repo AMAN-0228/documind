@@ -25,11 +25,16 @@ const EnvSchema = z.object({
   GEMINI_API_KEY: z.string().optional().default(""),
 
   SESSION_TTL_DAYS: z.coerce.number().int().positive().default(7),
+  // HMAC key for the email part of rate-limit keys, so Redis keys can't be matched against a list of emails.
+  RATE_LIMIT_SECRET: z.string().min(32, { message: "RATE_LIMIT_SECRET must be at least 32 characters" }),
   MAX_UPLOAD_MB: z.coerce.number().positive().default(20),
   MAX_DOCUMENTS_PER_USER: z.coerce.number().int().positive().default(50),
 });
 
 export type Env = z.infer<typeof EnvSchema>;
+
+/** The placeholder in .env.example; fine for development, refused in production. */
+export const EXAMPLE_RATE_LIMIT_SECRET = "dev-only-rate-limit-secret-change-me-0000";
 
 export function parseEnv(source: Record<string, string | undefined>): Env {
   const result = EnvSchema.safeParse(source);
@@ -40,6 +45,9 @@ export function parseEnv(source: Record<string, string | undefined>): Env {
     throw new Error(`Invalid environment configuration:\n${problems}`);
   }
   const env = result.data;
+  if (env.NODE_ENV === "production" && env.RATE_LIMIT_SECRET === EXAMPLE_RATE_LIMIT_SECRET) {
+    throw new Error("Invalid environment configuration:\n  - RATE_LIMIT_SECRET is still the value from .env.example");
+  }
   if (env.EMBEDDING_PROVIDER === "gemini" && !env.GEMINI_API_KEY) {
     throw new Error("Invalid environment configuration:\n  - GEMINI_API_KEY is required when EMBEDDING_PROVIDER=gemini");
   }
