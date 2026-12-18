@@ -95,9 +95,11 @@ describe("conversations CRUD", () => {
     expect((await request(ctx.app).get(`/conversations/${untitled}`).set("Cookie", ada.cookie)).status).toBe(404);
   });
 
-  it("rejects unknown fields and over-long titles", async () => {
+  it("rejects unknown fields and titles over 80 characters, and keeps a title it accepts as sent", async () => {
     const { ctx, ada } = await setup();
-    expect((await request(ctx.app).post("/conversations").set("Cookie", ada.cookie).send({ title: "x".repeat(201) })).status).toBe(400);
+    expect((await request(ctx.app).post("/conversations").set("Cookie", ada.cookie).send({ title: "x".repeat(81) })).status).toBe(400);
+    const ok = await request(ctx.app).post("/conversations").set("Cookie", ada.cookie).send({ title: "y".repeat(80) });
+    expect(ok.body.conversation.title).toBe("y".repeat(80));
     expect((await request(ctx.app).post("/conversations").set("Cookie", ada.cookie).send({ workspaceId: ada.workspaceId })).status).toBe(400);
   });
 
@@ -149,6 +151,27 @@ describe("POST /conversations/:id/messages", () => {
       expect(res.headers["content-type"]).toMatch(/json/);
     }
     expect(ctx.chat.repo.messages).toEqual([]);
+  });
+
+  it("doesn't count malformed questions or unknown conversations against the limit", async () => {
+    const { ctx, ada } = await setup({ questionsPerMinute: 1 });
+    const id = await newConversation(ctx, ada);
+    expect((await ask(ctx, ada, id, { content: "" })).status).toBe(400);
+    expect((await ask(ctx, ada, "not-a-uuid", { content: "q" })).status).toBe(404);
+    expect((await ask(ctx, ada, "00000000-0000-4000-8000-000000000000", { content: "q" })).status).toBe(404);
+    expect((await ask(ctx, ada, id, { content: "q" })).status).toBe(200);
+    expect((await ask(ctx, ada, id, { content: "q" })).status).toBe(429);
+  });
+
+  it("still answers when the rate limiter (Redis) is down", async () => {
+    const { ctx, ada } = await setup();
+    ctx.limiter.hit = async () => {
+      throw new Error("Connection is closed.");
+    };
+    const id = await newConversation(ctx, ada);
+    const res = await ask(ctx, ada, id, { content: "q" });
+    expect(res.status).toBe(200);
+    expect(events(res.body as string).at(-1)!.event).toBe("done");
   });
 
   it("limits questions per user per minute", async () => {

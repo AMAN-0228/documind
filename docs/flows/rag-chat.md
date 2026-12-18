@@ -8,10 +8,10 @@ Code: `src/modules/retrieval/` (search), `src/modules/chat/` (prompt, citations,
 
 | Method | Path | Notes |
 |---|---|---|
-| POST | `/conversations` | `{ title? }` (1–200 chars) → 201. Without a title it is `""` until the first question sets it (whitespace flattened, cut to 80 chars); the client shows a placeholder meanwhile |
+| POST | `/conversations` | `{ title? }` (1–80 chars) → 201. Without a title it is `""` until the first question sets it (whitespace flattened, cut to 80 chars); the client shows a placeholder meanwhile |
 | GET | `/conversations` | Current user's conversations, newest `updated_at` first |
 | GET | `/conversations/:id` | Conversation + messages ordered by `(created_at, id)` |
-| POST | `/conversations/:id/messages` | `{ content }` → SSE stream (below). At most 10 questions per user per minute (D-42), counted in Redis; over the limit → 429 JSON |
+| POST | `/conversations/:id/messages` | `{ content }` → SSE stream (below). At most 10 questions per user per minute (D-42), counted in Redis after the request is validated; a 404 is refunded; over the limit → 429 JSON. If Redis is down the question goes through unlimited (logged): unlike auth, chat fails open |
 | DELETE | `/conversations/:id` | 204; messages cascade |
 
 Every query filters by `workspace_id = req.auth.workspaceId AND user_id = req.auth.userId`; return 404 (not 403) for other users' conversations.
@@ -22,10 +22,10 @@ Every query filters by `workspace_id = req.auth.workspaceId AND user_id = req.au
 2. Embed the question with `embedQuery` (same model as the chunks). Failure → `EMBEDDING_UNAVAILABLE` (step 8).
 3. Retrieve top-k = 6 chunks (raw SQL, below). Scope: all COMPLETED, non-deleted documents in the workspace indexed with the current model.
 4. If nothing is retrieved (no documents yet), answer without calling the LLM: "I couldn't find anything about that in your documents." Saved as a COMPLETED answer with no citations.
-5. Build the prompt: system rules; history = the last 6 COMPLETED messages (FAILED answers left out, each cut to 2,000 chars, turns merged so they alternate starting with the user); then one user turn with source blocks labeled `S1`…`S6` and the question. Sources stop before ~4,000 estimated tokens (the first is always kept).
+5. Build the prompt: system rules; history = the last 6 messages of completed exchanges (a question followed by its COMPLETED answer; a question whose answer FAILED, or that has no answer yet, is left out with its answer, so the model never sees an unanswered question next to the new one; each message cut to 2,000 chars); then one user turn with source blocks labeled `S1`…`S6` and the question. Sources stop before ~4,000 estimated tokens (the first is always kept).
 6. Stream from Gemini and forward tokens over SSE. A `: ping` comment every 15 s keeps quiet connections open.
-7. When done: extract the labels used in the answer (`[S1]`, `[S1, S3]`, `[S1][S2]`), keep only labels that were provided, map them to chunk snapshots (D-29), save the ASSISTANT message (COMPLETED) with the citations, then send `citations` and `done`. Saving first means a `citations` event is never sent for an answer that wasn't stored. An empty answer counts as an LLM error.
-8. On any failure or client disconnect: save the ASSISTANT message with the partial content, status FAILED, and no citations; send `error` if the client is still connected. The client disconnecting is detected with `res.on("close")` (not `req`, whose "close" can fire once the body is read) and aborts the Gemini request.
+7. When done: extract the labels used in the answer (`[S1]`, `[S1, S3]`, `[S1][S2]`, ranges like `[S1-S3]`, leading zeros like `[S01]`), keep only labels that were provided, map them to chunk snapshots (D-29), save the ASSISTANT message (COMPLETED) with the citations, then send `citations` and `done`. Saving first means a `citations` event is never sent for an answer that wasn't stored. An empty answer counts as an LLM error.
+8. On any failure, or a client disconnect that cuts the stream short: save the ASSISTANT message with the partial content, status FAILED, and no citations; send `error` if the client is still connected. A disconnect after the last token doesn't fail a complete answer: it is saved as COMPLETED. If the conversation was deleted meanwhile, nothing is saved and the stream just ends (logged at info, not as an error). The client disconnecting is detected with `res.on("close")` (not `req`, whose "close" can fire once the body is read) and aborts the Gemini request.
 
 ## Retrieval SQL (shape)
 

@@ -1,6 +1,12 @@
 import { randomUUID } from "node:crypto";
 import type { CitationSnapshot } from "../modules/chat/citations.ts";
-import type { ConversationsRepository, ConversationView, MessageView, Owner } from "../modules/chat/conversations.repository.ts";
+import {
+  completedExchanges,
+  type ConversationsRepository,
+  type ConversationView,
+  type MessageView,
+  type Owner,
+} from "../modules/chat/conversations.repository.ts";
 import type { AnswerSink, ChatErrorCode } from "../modules/chat/conversations.service.ts";
 import { LlmError, type LlmProvider, type LlmRequest } from "../modules/chat/llm-provider.ts";
 import type { RetrievalRepository, RetrievedChunk, SearchInput } from "../modules/retrieval/retrieval.repository.ts";
@@ -62,10 +68,10 @@ export class InMemoryConversationsRepository implements ConversationsRepository 
   }
 
   async recentHistory(conversationId: string, limit: number) {
-    return this.messages
-      .filter((m) => m.conversationId === conversationId && m.status === "COMPLETED")
-      .slice(-limit)
-      .map(({ role, content }) => ({ role, content }));
+    return completedExchanges(
+      this.messages.filter((m) => m.conversationId === conversationId),
+      limit,
+    );
   }
 
   async addUserMessage(input: { conversationId: string; content: string; titleIfEmpty: string }) {
@@ -97,6 +103,9 @@ export class InMemoryConversationsRepository implements ConversationsRepository 
       const error = this.failNextAssistantSave;
       this.failNextAssistantSave = null;
       throw error;
+    }
+    if (!this.conversations.some((c) => c.id === input.conversationId)) {
+      throw new Error("Foreign key constraint violated: messages_conversation_id_fkey");
     }
     const message: FakeMessage = { ...input, role: "ASSISTANT", createdAt: this.now() };
     this.messages.push(message);

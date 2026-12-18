@@ -36,8 +36,9 @@ const EnvSchema = z.object({
   }),
   OLLAMA_BASE_URL: z.url().default("http://localhost:11434"),
   GEMINI_API_KEY: z.string().optional().default(""),
-  // Chat model (D-42). Any Gemini text model id works; checked at the first question.
-  GEMINI_MODEL: z.string().min(1).default("gemini-3.8-flash"),
+  // Chat model (D-42). Any Gemini text model id works; checked at the first question. Flash-Lite is
+  // the default because gemini-3.8-flash took 74–120 s or timed out on the free tier (18 Dec 2026).
+  GEMINI_MODEL: z.string().min(1).default("gemini-3.5-flash-lite"),
 
   SESSION_TTL_DAYS: z.coerce.number().int().positive().default(7),
   // HMAC key for the email part of rate-limit keys, so Redis keys can't be matched against a list of emails.

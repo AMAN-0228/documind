@@ -84,8 +84,9 @@ function truncate(text: string, maxChars: number): string {
 }
 
 /**
- * Models expect turns to alternate and to start with the user. FAILED answers are left out of the
- * history, which can leave two user turns in a row: those are merged. A leading assistant turn is dropped.
+ * Models expect turns to alternate and to start with the user. The history is whole question/answer
+ * pairs (completedExchanges), so this is only a safety net: a leading assistant turn is dropped and
+ * any two turns in a row from the same side are merged.
  */
 function alternate(turns: LlmMessage[]): LlmMessage[] {
   const result: LlmMessage[] = [];

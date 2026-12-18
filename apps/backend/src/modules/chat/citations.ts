@@ -15,16 +15,30 @@ export interface CitationSnapshot {
 
 export const EXCERPT_CHARS = 200;
 
-/** `[S1]`, `[S1, S3]`, `[S1][S2]`, `[ s2 ]`. */
-const LABEL_GROUP = /\[\s*(S\d+(?:\s*[,;]\s*S\d+)*)\s*\]/gi;
+/** One label or a range: `S1`, `S01`, `S1-S3`, `S1–3` (hyphen, en or em dash). */
+const LABEL = String.raw`S\d+(?:\s*[-\u2013\u2014]\s*S?\d+)?`;
+/** `[S1]`, `[S1, S3]`, `[S1; S2]`, `[S1][S2]`, `[ s2 ]`, `[S1-S3]`. */
+const LABEL_GROUP = new RegExp(String.raw`\[\s*(${LABEL}(?:\s*[,;]\s*${LABEL})*)\s*\]`, "gi");
+/** A range is expanded only up to this many labels; prompts never have more sources than this. */
+const MAX_RANGE = 20;
 
-/** The source labels used in an answer, upper-cased, in order of first use, without duplicates. */
+/** The source labels used in an answer, as `S<n>` without leading zeros, in order of first use, without duplicates. */
 export function extractLabels(answer: string): string[] {
   const labels: string[] = [];
+  const add = (n: number) => {
+    const label = `S${n}`;
+    if (!labels.includes(label)) labels.push(label);
+  };
   for (const match of answer.matchAll(LABEL_GROUP)) {
-    for (const label of match[1]!.split(/[,;]/)) {
-      const normalized = label.trim().toUpperCase();
-      if (!labels.includes(normalized)) labels.push(normalized);
+    for (const part of match[1]!.split(/[,;]/)) {
+      const [from, to] = (part.match(/\d+/g) ?? []).map(Number);
+      if (from === undefined) continue;
+      if (to === undefined || to < from || to - from >= MAX_RANGE) {
+        add(from);
+        if (to !== undefined && to !== from) add(to);
+      } else {
+        for (let n = from; n <= to; n++) add(n);
+      }
     }
   }
   return labels;

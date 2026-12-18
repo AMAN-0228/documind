@@ -164,7 +164,7 @@ describe("conversations repository (real Postgres)", () => {
     expect(await repo.get(ada, conversation.id)).not.toBeNull();
   });
 
-  it("saves messages in order, titles once, keeps citations and builds history from completed messages", async () => {
+  it("saves messages in order, titles once, keeps citations and builds history from completed exchanges", async () => {
     const ada = await seedUser();
     const conversation = await repo.create(ada, "");
     const citation = {
@@ -191,9 +191,10 @@ describe("conversations repository (real Postgres)", () => {
       ["ASSISTANT", "partial", "FAILED"],
     ]);
     expect(messages[1]!.citations).toEqual([citation]);
-    expect(await repo.recentHistory(conversation.id, 2)).toEqual([
+    // The failed exchange ("second" + its FAILED answer) is left out entirely.
+    expect(await repo.recentHistory(conversation.id, 6)).toEqual([
+      { role: "USER", content: "first" },
       { role: "ASSISTANT", content: "answer [S1]" },
-      { role: "USER", content: "second" },
     ]);
   });
 

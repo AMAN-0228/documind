@@ -1,9 +1,11 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { chunk, FakeLlm, FakeRetrievalRepository, InMemoryConversationsRepository, RecordingSink } from "../../testing/chat-fakes.ts";
 import { FakeEmbeddingProvider, silentLogger } from "../../testing/processing-fakes.ts";
+import type { Logger } from "pino";
 import { EmbeddingError } from "../embeddings/embedding-provider.ts";
 import { RetrievalService } from "../retrieval/retrieval.service.ts";
 import type { CitationSnapshot } from "./citations.ts";
+import { completedExchanges } from "./conversations.repository.ts";
 import { CHAT_ERRORS, ConversationsService, NO_SOURCES_ANSWER, titleFrom } from "./conversations.service.ts";
 import { LlmError } from "./llm-provider.ts";
 
@@ -74,17 +76,19 @@ describe("ask: success", () => {
     expect((await repo.get(owner, conversation.id))!.title).toBe("What was revenue in 2025?");
   });
 
-  it("sends earlier completed messages as history, not failed ones", async () => {
+  it("sends earlier completed exchanges as history, leaving out a failed question and its answer", async () => {
     addChunks();
     const { conversation } = await ask("first question");
     llm.failAfter = { count: 0, error: new LlmError("x", "LLM_ERROR") };
     await service.ask(owner, conversation.id, "second question", new RecordingSink(), new AbortController().signal, silentLogger);
     llm.failAfter = null;
     await service.ask(owner, conversation.id, "third question", new RecordingSink(), new AbortController().signal, silentLogger);
-    const roles = llm.requests[2]!.messages.map((m) => m.role);
-    expect(roles).toEqual(["user", "assistant", "user"]);
-    expect(llm.requests[2]!.messages[0]!.content).toBe("first question");
-    expect(llm.requests[2]!.messages[2]!.content).toMatch(/^second question\n\nSources:/);
+    const messages = llm.requests[2]!.messages;
+    expect(messages.map((m) => m.role)).toEqual(["user", "assistant", "user"]);
+    expect(messages[0]!.content).toBe("first question");
+    expect(messages[2]!.content).toMatch(/^Sources:/);
+    expect(messages[2]!.content).toMatch(/Question: third question$/);
+    expect(JSON.stringify(messages)).not.toContain("second question");
   });
 });
 
@@ -142,6 +146,37 @@ describe("ask: failures", () => {
     expect(messages[1]!.status).toBe("FAILED");
   });
 
+  it("saves a finished answer as COMPLETED even if the client left right after the last token", async () => {
+    addChunks();
+    const controller = new AbortController();
+    const conversation = await service.create(owner);
+    const sink = new RecordingSink();
+    sink.onToken = () => {
+      if (sink.names().filter((n) => n === "token").length === 2) controller.abort();
+    };
+    await service.ask(owner, conversation.id, "q", sink, controller.signal, silentLogger);
+    const messages = await repo.listMessages(conversation.id);
+    expect(messages[1]).toMatchObject({ status: "COMPLETED", content: "Revenue grew 12% [S1]." });
+    expect(messages[1]!.citations.map((c) => c.label)).toEqual(["S1"]);
+  });
+
+  it("ends quietly when the conversation is deleted during the answer", async () => {
+    addChunks();
+    const conversation = await service.create(owner);
+    const sink = new RecordingSink();
+    sink.onToken = () => void repo.delete(owner, conversation.id);
+    const logged: { level: string; msg: string }[] = [];
+    const log = {
+      info: (_: unknown, msg: string) => logged.push({ level: "info", msg }),
+      warn: (_: unknown, msg: string) => logged.push({ level: "warn", msg }),
+      error: (_: unknown, msg: string) => logged.push({ level: "error", msg }),
+    } as unknown as Logger;
+    await service.ask(owner, conversation.id, "q", sink, new AbortController().signal, log);
+    expect(sink.names()).toEqual(["message", "token", "token"]);
+    expect(logged).toEqual([{ level: "info", msg: "Conversation was deleted during the answer" }]);
+    expect(repo.messages).toEqual([]);
+  });
+
   it("stops on disconnect, saves the partial answer as FAILED and sends nothing more", async () => {
     addChunks();
     llm.waitForAbort = true;
@@ -167,6 +202,30 @@ describe("ownership", () => {
     await expect(service.delete(stranger, conversation.id)).rejects.toMatchObject({ status: 404 });
     expect(sink.events).toEqual([]);
     expect(repo.messages).toEqual([]);
+  });
+});
+
+describe("completedExchanges", () => {
+  const m = (role: "USER" | "ASSISTANT", content: string, status: "COMPLETED" | "FAILED" = "COMPLETED") => ({ role, content, status });
+
+  it("keeps only questions answered successfully, with their answers", () => {
+    expect(
+      completedExchanges(
+        [m("USER", "q1"), m("ASSISTANT", "a1"), m("USER", "q2"), m("ASSISTANT", "", "FAILED"), m("USER", "q3"), m("ASSISTANT", "a3"), m("USER", "q4 still streaming")],
+        6,
+      ),
+    ).toEqual([
+      { role: "USER", content: "q1" },
+      { role: "ASSISTANT", content: "a1" },
+      { role: "USER", content: "q3" },
+      { role: "ASSISTANT", content: "a3" },
+    ]);
+  });
+
+  it("keeps the most recent messages up to the limit", () => {
+    const messages = [m("USER", "q1"), m("ASSISTANT", "a1"), m("USER", "q2"), m("ASSISTANT", "a2")];
+    expect(completedExchanges(messages, 2).map((x) => x.content)).toEqual(["q2", "a2"]);
+    expect(completedExchanges(messages, 0)).toEqual([]);
   });
 });
 

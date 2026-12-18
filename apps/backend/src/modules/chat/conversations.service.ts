@@ -41,6 +41,7 @@ export class ConversationsService {
   constructor(private readonly deps: ConversationsServiceDeps) {}
 
   create(owner: Owner, title?: string): Promise<ConversationView> {
+    // The schema limits titles to TITLE_MAX_CHARS, so titleFrom only flattens whitespace here.
     return this.deps.repo.create(owner, title ? titleFrom(title) : "");
   }
 
@@ -77,6 +78,11 @@ export class ConversationsService {
     const logContext = { conversationId, assistantMessageId };
 
     let answer = "";
+    // A save that fails because the user deleted the conversation meanwhile (e.g. from another tab)
+    // isn't an error: there is nothing left to save the answer to, so the stream just ends.
+    const deletedMeanwhile = async () => (await repo.get(owner, conversationId).catch(() => conversation)) === null;
+    const stopDeleted = () => log.info(logContext, "Conversation was deleted during the answer");
+
     const fail = async (code: ChatErrorCode, error?: unknown) => {
       if (error !== undefined && !signal.aborted) {
         log.warn({ ...logContext, code, err: describeError(error) }, "Answer failed");
@@ -84,10 +90,12 @@ export class ConversationsService {
       try {
         await repo.addAssistantMessage({ id: assistantMessageId, conversationId, content: answer, status: "FAILED", citations: [] });
       } catch (saveError) {
+        if (await deletedMeanwhile()) return stopDeleted();
         log.error({ ...logContext, err: describeError(saveError) }, "Could not save the failed answer");
       }
       if (!signal.aborted) sink.error(code, CHAT_ERRORS[code]);
     };
+    const saveFailed = async (error: unknown) => ((await deletedMeanwhile()) ? stopDeleted() : fail("INTERNAL_ERROR", error));
 
     let chunks;
     try {
@@ -102,7 +110,7 @@ export class ConversationsService {
       try {
         await repo.addAssistantMessage({ id: assistantMessageId, conversationId, content: answer, status: "COMPLETED", citations: [] });
       } catch (error) {
-        return fail("INTERNAL_ERROR", error);
+        return saveFailed(error);
       }
       sink.token(answer);
       sink.citations([]);
@@ -112,23 +120,29 @@ export class ConversationsService {
 
     const sources = labelSources(chunks);
     const prompt = buildPrompt({ question, history, sources });
+    // Only a disconnect that cuts the stream short fails the answer. If the stream had already
+    // finished, the answer is complete and is saved as COMPLETED even though no one is listening.
+    let interrupted = false;
     try {
       for await (const text of llm.stream({ ...prompt, signal })) {
-        if (signal.aborted) break;
+        if (signal.aborted) {
+          interrupted = true;
+          break;
+        }
         answer += text;
         sink.token(text);
       }
     } catch (error) {
       return fail(error instanceof LlmError ? error.code : "LLM_ERROR", error);
     }
-    if (signal.aborted) return fail("LLM_ERROR");
+    if (interrupted) return fail("LLM_ERROR");
     if (answer.trim() === "") return fail("LLM_ERROR", new Error("The model returned an empty answer"));
 
     const citations = buildCitations(answer, sources);
     try {
       await repo.addAssistantMessage({ id: assistantMessageId, conversationId, content: answer, status: "COMPLETED", citations });
     } catch (error) {
-      return fail("INTERNAL_ERROR", error);
+      return saveFailed(error);
     }
     log.info({ ...logContext, sources: sources.length, citations: citations.length, model: llm.model }, "Answered");
     sink.citations(citations);

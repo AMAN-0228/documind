@@ -8,6 +8,14 @@ describe("extractLabels", () => {
     expect(extractLabels("A [S2]. B [S1, S3]. C [S1][s4]. D [ S5 ]. E [S2; S6]")).toEqual(["S2", "S1", "S3", "S4", "S5", "S6"]);
   });
 
+  it("expands ranges and drops leading zeros", () => {
+    expect(extractLabels("A [S1-S3]. B [S5\u20136]. C [S01, S002]. D [s4 \u2014 s4]")).toEqual(["S1", "S2", "S3", "S5", "S6", "S4"]);
+  });
+
+  it("doesn't expand a backwards or huge range", () => {
+    expect(extractLabels("[S3-S1] [S1-S999]")).toEqual(["S3", "S1", "S999"]);
+  });
+
   it("ignores things that aren't labels", () => {
     expect(extractLabels("See [1], [Source 2], S3, [S], (S4) and [S1 and S2]")).toEqual([]);
   });
