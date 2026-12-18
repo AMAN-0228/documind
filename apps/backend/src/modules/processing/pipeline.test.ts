@@ -121,6 +121,19 @@ describe("processDocument", () => {
     expect(repo.documents.get(DOC)!.error).toBe(PROCESSING_MESSAGES.fileMissing);
   });
 
+  it("ends quietly when the document is deleted and purged before its file is read", async () => {
+    await addDocument(Buffer.from("text"));
+    const realRead = storage.read.bind(storage);
+    storage.read = async (key) => {
+      repo.documents.get(DOC)!.deleted = true;
+      await storage.delete(key);
+      return realRead(key);
+    };
+    expect(await handler()(job())).toBe("deleted-during-processing");
+    expect(repo.documents.get(DOC)!.error).toBeNull();
+    expect(repo.jobs.get(JOB)!.status).toBe("PROCESSING");
+  });
+
   it("fails permanently when the embedding service rejects the input", async () => {
     await addDocument(Buffer.from("text"));
     embeddings.failWith = new EmbeddingError("Ollama returned 400", false);

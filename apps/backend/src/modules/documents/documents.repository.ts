@@ -48,6 +48,12 @@ export interface DocumentsRepository {
   /** Newest first. */
   list(workspaceId: string): Promise<DocumentView[]>;
   get(workspaceId: string, documentId: string): Promise<DocumentView | null>;
+  /**
+   * Marks the document deleted (D-19): from now on it is hidden from lists, retrieval and chat.
+   * Returns its unfinished processing job ids (to remove from the queue), or null if the document
+   * is missing, in another workspace or already deleted. The sweeper purges it later (D-43).
+   */
+  softDelete(workspaceId: string, documentId: string): Promise<{ processingJobIds: string[] } | null>;
 }
 
 const viewSelect = {
@@ -113,6 +119,22 @@ export function createPrismaDocumentsRepository(db: Db): DocumentsRepository {
     async get(workspaceId, documentId) {
       const row = await db.document.findFirst({ where: { id: documentId, workspaceId, deletedAt: null }, select: viewSelect });
       return row ? toView(row) : null;
+    },
+
+    async softDelete(workspaceId, documentId) {
+      // The document row is updated (locked) first, then jobs are read: the document → job lock order.
+      return db.$transaction(async (tx) => {
+        const deleted = await tx.document.updateMany({
+          where: { id: documentId, workspaceId, deletedAt: null },
+          data: { deletedAt: new Date() },
+        });
+        if (deleted.count === 0) return null;
+        const jobs = await tx.processingJob.findMany({
+          where: { documentId, status: { in: ["QUEUED", "PROCESSING"] } },
+          select: { id: true },
+        });
+        return { processingJobIds: jobs.map((job) => job.id) };
+      });
     },
   };
 }

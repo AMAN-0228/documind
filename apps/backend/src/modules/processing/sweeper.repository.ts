@@ -35,6 +35,25 @@ export interface SweeperRepository {
   setQueueJobId(processingJobId: string): Promise<void>;
   /** Removes expired sessions; returns how many. */
   deleteExpiredSessions(now: Date): Promise<number>;
+  /** Soft-deleted documents still to purge, longest-deleted first, starting after `after`. */
+  findDeletedDocuments(input: { limit: number; after?: DeletedCursor }): Promise<DeletedDocument[]>;
+  /**
+   * Deletes the row of a soft-deleted document; its chunks and processing jobs cascade. Never
+   * touches a document that isn't marked deleted. False if it was already gone.
+   */
+  purgeDocument(documentId: string): Promise<boolean>;
+}
+
+export interface DeletedDocument {
+  documentId: string;
+  storageKey: string;
+  deletedAt: Date;
+}
+
+/** Position in the (deleted_at, id) order, so a run can page past documents that fail to purge. */
+export interface DeletedCursor {
+  deletedAt: Date;
+  documentId: string;
 }
 
 export function createPrismaSweeperRepository(db: Db): SweeperRepository {
@@ -109,6 +128,30 @@ export function createPrismaSweeperRepository(db: Db): SweeperRepository {
     async deleteExpiredSessions(now) {
       const result = await db.session.deleteMany({ where: { expiresAt: { lte: now } } });
       return result.count;
+    },
+
+    async findDeletedDocuments({ limit, after }) {
+      const rows = await db.document.findMany({
+        where: after
+          ? {
+              OR: [
+                { deletedAt: { gt: after.deletedAt } },
+                { deletedAt: after.deletedAt, id: { gt: after.documentId } },
+              ],
+            }
+          : { deletedAt: { not: null } },
+        orderBy: [{ deletedAt: "asc" }, { id: "asc" }],
+        take: limit,
+        select: { id: true, storageKey: true, deletedAt: true },
+      });
+      return rows.map((row) => ({ documentId: row.id, storageKey: row.storageKey, deletedAt: row.deletedAt! }));
+    },
+
+    async purgeDocument(documentId) {
+      // A worker still finishing this document holds its row lock (completeWithChunks, markFailed);
+      // the delete waits for it, and the worker has already seen deleted_at and written nothing.
+      const result = await db.document.deleteMany({ where: { id: documentId, deletedAt: { not: null } } });
+      return result.count > 0;
     },
   };
 }

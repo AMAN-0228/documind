@@ -22,9 +22,11 @@ const connection = createRedisConnection(env.REDIS_URL);
 const sweeperConnection = createRequestRedisConnection(env.REDIS_URL);
 const sweeperQueue = createDocumentProcessingQueue(sweeperConnection);
 
+const storage = new LocalStorage(env.STORAGE_DIR);
+
 const processDocument = createProcessDocumentHandler({
   repo: createPrismaProcessingRepository(prisma),
-  storage: new LocalStorage(env.STORAGE_DIR),
+  storage,
   extract: extractText,
   embeddings: createEmbeddingProvider(env),
   log: logger,
@@ -38,6 +40,8 @@ const worker = new Worker<DocumentProcessingJobData>(DOCUMENT_PROCESSING_QUEUE, 
 const sweeper = createSweeper({
   repo: createPrismaSweeperRepository(prisma),
   queue: createBullSweeperQueue(sweeperQueue),
+  // Purges the files of deleted documents (D-43).
+  storage,
   log: logger,
 });
 sweeper.start();

@@ -5,7 +5,6 @@
 | # | Question | Needed by | Current proposal |
 |---|---|---|---|
 | Q4 | Hosted demo target (web, API, worker, Postgres, Redis) | Phase 2 step 5 | One server running web, API and worker as Docker Compose containers; managed Postgres (pgvector) and Redis; R2 for files. Constraints and alternatives below. |
-| Q5 | Purge delay after soft delete | Step 6 | Purge immediately via cleanup job; no recycle bin |
 
 ## Q4 notes: hosted deployment
 

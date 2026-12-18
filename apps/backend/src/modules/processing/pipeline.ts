@@ -84,6 +84,11 @@ export function createProcessDocumentHandler(deps: PipelineDeps) {
       return "completed";
     } catch (error) {
       const permanent = asPermanent(error);
+      // A missing file usually means the document was deleted and purged after this job started.
+      if (permanent?.userMessage === PROCESSING_MESSAGES.fileMissing && (await isGone(deps.repo, documentId))) {
+        log.info("Document was deleted during processing; its file is already purged");
+        return "deleted-during-processing";
+      }
       if (permanent) {
         log.warn({ reason: permanent.userMessage, cause: causeMessage(permanent) }, "Processing failed permanently");
         if (!(await deps.repo.markFailed(documentId, processingJobId, permanent.userMessage))) {
@@ -99,6 +104,15 @@ export function createProcessDocumentHandler(deps: PipelineDeps) {
       throw error;
     }
   };
+}
+
+/** True if the document is now missing or soft-deleted. A failed check counts as not gone. */
+async function isGone(repo: ProcessingRepository, documentId: string): Promise<boolean> {
+  try {
+    return (await repo.findDocument(documentId)) === null;
+  } catch {
+    return false;
+  }
 }
 
 async function readFile(storage: StorageProvider, key: string): Promise<Buffer> {

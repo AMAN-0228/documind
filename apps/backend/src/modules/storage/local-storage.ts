@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, rmdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { assertValidKey, InvalidStorageKeyError, type StorageProvider } from "./storage.ts";
 
@@ -37,7 +37,18 @@ export class LocalStorage implements StorageProvider {
     return readFile(this.resolve(key));
   }
 
+  /**
+   * Removes the file (a missing file is fine) and then its folder if that is now empty: each
+   * document has a folder of its own (workspaces/{w}/documents/{d}/), so purging leaves no empty
+   * folders behind. Shared parent folders are kept, so a parallel upload never loses its folder.
+   */
   async delete(key: string): Promise<void> {
-    await rm(this.resolve(key), { force: true });
+    const full = this.resolve(key);
+    await rm(full, { force: true });
+    const folder = path.dirname(full);
+    if (folder === this.root) return;
+    await rmdir(folder).catch((err: NodeJS.ErrnoException) => {
+      if (err.code !== "ENOENT" && err.code !== "ENOTEMPTY" && err.code !== "EEXIST") throw err;
+    });
   }
 }

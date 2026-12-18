@@ -139,6 +139,24 @@ describe("processing (real Postgres)", () => {
     expect(await chunkRows(ids.documentId)).toHaveLength(0);
   });
 
+  it("ends quietly when the document is purged while it is being processed", async () => {
+    const ids = await seedDocument();
+    const real = createPrismaProcessingRepository(db);
+    const purgingRepo: ProcessingRepository = {
+      ...real,
+      async completeWithChunks(result) {
+        await db.document.update({ where: { id: ids.documentId }, data: { deletedAt: new Date() } });
+        await createPrismaSweeperRepository(db).purgeDocument(ids.documentId);
+        return real.completeWithChunks(result);
+      },
+    };
+    expect(await run(ids, purgingRepo)).toBe("deleted-during-processing");
+    expect(await db.document.count({ where: { id: ids.documentId } })).toBe(0);
+    expect(await chunkRows(ids.documentId)).toHaveLength(0);
+    // A failure reported afterwards finds nothing to change.
+    expect(await real.markFailed(ids.documentId, ids.processingJobId, "late")).toBe(false);
+  });
+
   it("markFailed leaves a document alone once its job has finished (#1)", async () => {
     const ids = await seedDocument();
     await run(ids);

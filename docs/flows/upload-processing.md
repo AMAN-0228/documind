@@ -59,7 +59,7 @@ Code: `processing/sweeper.ts`. One run at a time; errors are logged and the next
   - unknown to BullMQ and QUEUED → enqueue again under the same id (the upload's enqueue failed);
   - otherwise (finished in BullMQ, or lost while PROCESSING) → mark the job row FAILED and create a new job row with a new id, document back to QUEUED, and enqueue it. Re-adding the old id would be ignored, because BullMQ keeps finished job ids. A document with 3 job rows is marked FAILED instead.
 - Delete expired sessions.
-- Purge soft-deleted documents (Step 6; see `deletion.md`).
+- Purge soft-deleted documents: file, then row (D-43; see `deletion.md`).
 
 ## Embedding providers (D-22)
 

@@ -5,7 +5,7 @@
 
 ## Current stage
 
-MVP implementation. Step 5 (retrieval + chat) done and checked live with Gemini (PR open). Next: Step 6 (deletion), see `plan/step-06-deletion.md`.
+MVP implementation. Step 6 (deletion) done and checked live (PR #7 open). Next: Step 7 (frontend), see `plan/step-07-frontend.md`.
 
 ## Steps
 
@@ -16,7 +16,7 @@ MVP implementation. Step 5 (retrieval + chat) done and checked live with Gemini 
 | 3 | Upload: storage, validation, document + job creation, enqueue, list/get | Done (integration tests run in CI only) |
 | 4 | Worker: extraction, chunking, Ollama embeddings, idempotent write, retries, sweeper | Done |
 | 5 | Retrieval + chat: vector search, prompt, Gemini SSE streaming, citations, history | Done |
-| 6 | Deletion: soft delete, job cancellation, cleanup/purge | Not started |
+| 6 | Deletion: soft delete, job cancellation, cleanup/purge | Done |
 | 7 | Frontend: auth pages, documents page, chat with citations | Not started |
 | 8 | Hardening: integration tests, README, MVP acceptance flow end to end | Not started |
 
@@ -28,16 +28,16 @@ MVP implementation. Step 5 (retrieval + chat) done and checked live with Gemini 
 - Documents (`src/modules/documents/`, `src/modules/storage/`, `src/queue/enqueue.ts`): `POST/GET /documents`, `GET /documents/:id`; file validation; `LocalStorage` under `STORAGE_DIR`; limit re-checked under a workspace lock; enqueue with `jobId = processing_jobs.id` on a fail-fast connection. All routers after `app.use(authenticated)` require a session (D-35).
 - Processing (`src/modules/processing/`, `src/modules/embeddings/`, `src/worker.ts`): PDF/DOCX/TXT extraction with limits (D-40), normalize, chunker (D-37, D-38), Ollama provider (embeddinggemma prompts, batches of 32, 768-d check), job handler with permanent/transient failures, idempotent raw-SQL chunk write (D-28), sweeper (D-39). Gemini embeddings not implemented (worker refuses to start with it).
 - Chat (`src/modules/retrieval/`, `src/modules/chat/`): `/conversations` CRUD and `POST /conversations/:id/messages` (SSE); question embedding + raw-SQL vector search with HNSW iterative scan; prompt with escaped source blocks; Gemini streaming provider (`@google/genai`, abort on disconnect, no SDK retries); citation validation and snapshots; FAILED answers on any error or disconnect; 10 questions per user per minute.
-- Tests: 255 unit tests; 32 integration tests (`*.int.test.ts`, `pnpm test:int`) for the auth repository, Redis rate limiter, upload flow, processing (chunk write, idempotency, delete during processing, sweeper) and chat (retrieval isolation, HNSW with other workspaces' chunks closer, conversations repository). CI runs typecheck, unit and integration tests with Postgres + Redis containers.
+- Deletion: `DELETE /documents/:id` (soft delete, queued jobs removed best effort); the sweeper purges file then row on its next run (D-43). No trash.
+- Tests: 272 unit tests; 39 integration tests (`*.int.test.ts`, `pnpm test:int`) for the auth repository, Redis rate limiter, upload flow, processing (chunk write, idempotency, delete or purge during processing, sweeper), deletion (scoping, retrieval, purge, citation snapshots kept) and chat (retrieval isolation, HNSW with other workspaces' chunks closer, conversations repository). CI runs typecheck, unit and integration tests with Postgres + Redis containers.
 
 ## Last session (18 Dec 2026)
 
-- Step 4 merged (PR #5) after fixing all 7 review findings; language scope recorded as D-41.
-- Step 5 implemented per `plan/step-05-rag-chat.md`. Q1 resolved as D-42: `gemini-3.8-flash` via `GEMINI_MODEL`, no SDK retries, 429/503 → `LLM_BUSY`, 10 questions per user per minute, free-tier data terms (public sample documents only; hosted demo note added to Q4).
-- Found: pgvector 1.0 already defaults `hnsw.iterative_scan` to `strict_order`; retrieval sets it explicitly anyway, and an integration test shows the index returns 0 of 6 chunks without it when other workspaces' chunks are closer.
-- Live check with real Gemini (made-up sample document): upload → COMPLETED → streamed answer citing the right chunk; out-of-scope question → "couldn't find" with no citations; history reloads; failures saved as FAILED. `gemini-3.8-flash` (code default, D-42) took 74–112 s or timed out on the free tier (503/504 from Google); `gemini-3.5-flash-lite` answered in ~2 s with correct citations, so it is now the default (D-42 amended); compare answer quality in Phase 2.
-- The API now refuses to start without `GEMINI_API_KEY`.
-- PR #6 self-review, 9 findings fixed: history leaves out failed exchanges (an unanswered question was merged into the next prompt); default model now `gemini-3.5-flash-lite` (D-42 amended); complete answers saved even after a late disconnect; questions validated before rate limiting and 404s refunded; chat fails open when Redis is down; citation ranges and leading zeros; deleting a conversation mid-answer ends quietly; titles limited to 80; `.env.example` comment.
+- Step 5 merged (PR #6) after fixing all 9 review findings.
+- Step 6 implemented per `plan/step-06-deletion.md`. Q5 resolved as D-43 after discussion: full purge (D-19) on the sweeper's next run, no trash. Rejected: keeping deleted documents forever (full text stays in chunks, every query must skip them) and a 30-day trash (too long, no restore feature).
+- Purge lives in the sweeper (no separate cleanup job): file first, then row; a file error keeps the row for the next run. `LocalStorage.delete` now also removes the empty document folder.
+- PR #7 self-review, 6 findings fixed: purge pages past documents that keep failing; `(deleted_at)` index (generated migration tried to drop the HNSW index; line removed); worker ends quietly when a purged file is missing mid-job; fake returns running jobs; two test gaps.
+- Live check: upload → question cited the document → `DELETE` 202 → 404 and the next question no longer found it; the next sweeper run removed the row, file and folder.
 
 ## Blockers / watch items
 

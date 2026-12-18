@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { Logger } from "pino";
-import { AppError, notFound } from "../../lib/errors.ts";
+import { AppError, describeError, notFound } from "../../lib/errors.ts";
 import type { ProcessingQueue } from "../../queue/enqueue.ts";
 import type { StorageProvider } from "../storage/storage.ts";
 import { DocumentLimitError, type DocumentsRepository, type DocumentView } from "./documents.repository.ts";
@@ -86,6 +86,23 @@ export class DocumentsService {
 
   list(workspaceId: string): Promise<DocumentView[]> {
     return this.deps.repo.list(workspaceId);
+  }
+
+  /**
+   * Deletes a document (flows/deletion.md): hidden right away, then its queued jobs are taken off
+   * the queue. Removing jobs is best effort: if Redis is down or a job is running, the worker finds
+   * the document deleted and stops (D-28), and the sweeper purges the file and rows (D-43).
+   */
+  async delete(workspaceId: string, documentId: string, log: Logger): Promise<void> {
+    const deleted = await this.deps.repo.softDelete(workspaceId, documentId);
+    if (!deleted) throw notFound("Document");
+    for (const processingJobId of deleted.processingJobIds) {
+      try {
+        await this.deps.queue.removeProcessing(processingJobId);
+      } catch (err) {
+        log.warn({ documentId, processingJobId, err: describeError(err) }, "Could not remove the job from the queue; the worker will skip it");
+      }
+    }
   }
 
   async get(workspaceId: string, documentId: string): Promise<DocumentView> {

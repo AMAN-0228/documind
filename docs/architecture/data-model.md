@@ -40,7 +40,7 @@ Cascades only protect relational integrity at final purge. Deleting files and ca
 
 ## Indexes
 
-documents `(workspace_id, deleted_at)`, `(workspace_id, checksum)` · chunks `(workspace_id)`, HNSW `embedding vector_cosine_ops` · jobs `(document_id, created_at)`, `(status, created_at)` · conversations `(workspace_id, user_id, updated_at)` · messages `(conversation_id, created_at, id)` · sessions `(user_id)`, `(expires_at)`.
+documents `(workspace_id, deleted_at)`, `(workspace_id, checksum)`, `(deleted_at)` (purge, migration `20261218081747`) · chunks `(workspace_id)`, HNSW `embedding vector_cosine_ops` · jobs `(document_id, created_at)`, `(status, created_at)` · conversations `(workspace_id, user_id, updated_at)` · messages `(conversation_id, created_at, id)` · sessions `(user_id)`, `(expires_at)`.
 
 ## pgvector notes
 

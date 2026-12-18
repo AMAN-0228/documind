@@ -214,3 +214,69 @@ describe("GET /documents/:id", () => {
     }
   });
 });
+
+describe("DELETE /documents/:id", () => {
+  async function uploaded(ctx: TestContext, account: Account) {
+    const res = await upload(ctx, account, pdf(String(Math.random())));
+    expect(res.status).toBe(201);
+    return res.body.document.id as string;
+  }
+
+  it("hides the document at once, takes its job off the queue and answers 202", async () => {
+    const { ctx, ada } = await setup();
+    const id = await uploaded(ctx, ada);
+    const res = await request(ctx.app).delete(`/documents/${id}`).set("Cookie", ada.cookie);
+    expect(res.status).toBe(202);
+    expect((await request(ctx.app).get(`/documents/${id}`).set("Cookie", ada.cookie)).status).toBe(404);
+    expect((await request(ctx.app).get("/documents").set("Cookie", ada.cookie)).body.documents).toEqual([]);
+    expect(ctx.documents.queue.removed).toHaveLength(1);
+    expect(ctx.documents.queue.jobs).toEqual([]);
+  });
+
+  it("frees a slot under the document limit", async () => {
+    const { ctx, ada } = await setup({ maxDocuments: 1 });
+    const id = await uploaded(ctx, ada);
+    expect((await upload(ctx, ada, pdf("second"))).status).toBe(409);
+    await request(ctx.app).delete(`/documents/${id}`).set("Cookie", ada.cookie);
+    expect((await upload(ctx, ada, pdf("second"))).status).toBe(201);
+  });
+
+  it("answers 404 for another workspace's document, an unknown id, or a second delete", async () => {
+    const { ctx, ada } = await setup();
+    const bob = await signUp(ctx, "bob@example.com");
+    const id = await uploaded(ctx, ada);
+    expect((await request(ctx.app).delete(`/documents/${id}`).set("Cookie", bob.cookie)).status).toBe(404);
+    expect((await request(ctx.app).get(`/documents/${id}`).set("Cookie", ada.cookie)).status).toBe(200);
+    expect((await request(ctx.app).delete("/documents/not-a-uuid").set("Cookie", ada.cookie)).status).toBe(404);
+    expect((await request(ctx.app).delete(`/documents/${id}`).set("Cookie", ada.cookie)).status).toBe(202);
+    expect((await request(ctx.app).delete(`/documents/${id}`).set("Cookie", ada.cookie)).status).toBe(404);
+  });
+
+  it("deletes a document whose job is running, leaving the job to stop itself", async () => {
+    const { ctx, ada } = await setup();
+    const id = await uploaded(ctx, ada);
+    const job = ctx.documents.repo.jobs.find((j) => j.documentId === id)!;
+    job.status = "PROCESSING";
+    ctx.documents.queue.running.add(job.id);
+    expect((await request(ctx.app).delete(`/documents/${id}`).set("Cookie", ada.cookie)).status).toBe(202);
+    expect((await request(ctx.app).get(`/documents/${id}`).set("Cookie", ada.cookie)).status).toBe(404);
+    expect(ctx.documents.queue.removed).toEqual([]);
+    expect(ctx.documents.queue.jobs.map((j) => j.processingJobId)).toEqual([job.id]);
+  });
+
+  it("still deletes when the queue (Redis) is down", async () => {
+    const { ctx, ada } = await setup();
+    const id = await uploaded(ctx, ada);
+    ctx.documents.queue.fail = new Error("Connection is closed.");
+    expect((await request(ctx.app).delete(`/documents/${id}`).set("Cookie", ada.cookie)).status).toBe(202);
+    expect((await request(ctx.app).get(`/documents/${id}`).set("Cookie", ada.cookie)).status).toBe(404);
+  });
+
+  it("requires a session and the app's Origin", async () => {
+    const { ctx, ada } = await setup();
+    const id = await uploaded(ctx, ada);
+    expect((await request(ctx.app).delete(`/documents/${id}`)).status).toBe(401);
+    expect((await request(ctx.app).delete(`/documents/${id}`).set("Cookie", ada.cookie).set("Origin", "https://evil.example")).status).toBe(403);
+    expect((await request(ctx.app).get(`/documents/${id}`).set("Cookie", ada.cookie)).status).toBe(200);
+  });
+});

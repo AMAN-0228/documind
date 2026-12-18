@@ -60,6 +60,14 @@ export function documentsRouter(deps: DocumentsRouterDeps): Router {
     res.json({ documents });
   });
 
+  /** 202: hidden now, purged by the sweeper within about a minute (D-43). */
+  router.delete("/documents/:id", async (req, res) => {
+    const id = documentIdSchema.safeParse(req.params.id);
+    if (!id.success) throw notFound("Document");
+    await deps.documents.delete(getAuth(req).workspaceId, id.data, req.log);
+    res.status(202).end();
+  });
+
   router.get("/documents/:id", async (req, res) => {
     const id = documentIdSchema.safeParse(req.params.id);
     if (!id.success) throw notFound("Document");
