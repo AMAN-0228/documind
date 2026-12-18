@@ -1,5 +1,6 @@
 import type { Message } from "@/lib/types.ts";
 import { Spinner } from "../ui.tsx";
+import { AnswerText } from "./answer-text.tsx";
 import { CitationList } from "./citation-list.tsx";
 
 /** A message as shown: `streaming` while the answer arrives; `error` holds the reason a fresh answer failed. */
@@ -18,10 +19,10 @@ export function MessageItem({ message, existingDocumentIds }: { message: UiMessa
     <div className="max-w-[92%]">
       <div className="rounded-2xl rounded-bl-sm bg-white px-4 py-3 text-sm shadow-sm ring-1 ring-slate-200">
         {message.content ? (
-          <p className="leading-relaxed whitespace-pre-wrap">
-            {message.content}
-            {message.streaming && <span className="ml-0.5 inline-block h-4 w-1.5 translate-y-0.5 animate-pulse bg-slate-400" aria-hidden />}
-          </p>
+          <div>
+            <AnswerText text={message.content} />
+            {message.streaming && <span className="mt-1 inline-block h-4 w-1.5 animate-pulse bg-slate-400" aria-hidden />}
+          </div>
         ) : message.streaming ? (
           <p className="flex items-center gap-2 text-slate-500">
             <Spinner /> Searching your documents…

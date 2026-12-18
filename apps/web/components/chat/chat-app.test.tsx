@@ -31,6 +31,9 @@ async function ask(text: string) {
   await userEvent.keyboard("{Enter}");
 }
 
+/** Matches an answer paragraph by its full text (citation labels render as badges, without brackets). */
+const answer = (text: string) => (_: string, el: Element | null) => el?.tagName === "P" && el.textContent === text.replace(/\[(S[^\]]*)\]/g, "$1");
+
 describe("ChatApp", () => {
   it("creates a conversation on the first question and streams the answer with citations", async () => {
     // Like Next.js, the pathname follows history.replaceState.
@@ -58,7 +61,7 @@ describe("ChatApp", () => {
     await ask("What was the revenue?");
     rerender(<ChatApp />);
 
-    expect(await screen.findByText("Revenue was 1.4 million euros [S1].")).toBeTruthy();
+    expect(await screen.findByText(answer("Revenue was 1.4 million euros [S1]."))).toBeTruthy();
     expect(screen.getByText("What was the revenue?")).toBeTruthy();
     expect(screen.getByRole("button", { name: /S1.*Harbor report.*p\. 2/ })).toBeTruthy();
     expect(screen.queryByText("Document deleted")).toBeNull();
@@ -122,7 +125,7 @@ describe("ChatApp", () => {
         }),
     });
     render(<ChatApp />);
-    expect(await screen.findByText("1.4 million [S1].")).toBeTruthy();
+    expect(await screen.findByText(answer("1.4 million [S1]."))).toBeTruthy();
     expect(screen.getByText("Document deleted")).toBeTruthy();
     expect(screen.getByText(/This answer didn't finish/)).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Revenue" })).toBeTruthy();
@@ -145,7 +148,7 @@ describe("ChatApp", () => {
       "GET /api/conversations/c2": () => json({ ...withCitation, conversation: { ...conversation, id: "c2" } }),
     });
     const { rerender } = render(<ChatApp />);
-    expect(await screen.findByText("Answer [S1].")).toBeTruthy();
+    expect(await screen.findByText(answer("Answer [S1]."))).toBeTruthy();
     expect(screen.queryByText("Document deleted")).toBeNull();
 
     documents = []; // deleted in another tab

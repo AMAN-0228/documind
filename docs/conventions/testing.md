@@ -30,3 +30,5 @@ Run: `pnpm test` (unit) and `pnpm test:int` (integration; needs `docker compose 
 | Retrieval | Workspace isolation, deleted documents excluded, other embedding models excluded |
 | Chat | Citation validation, FAILED message on stream error, empty-workspace path |
 | Deletion | Hidden right away; file removed; cleanup is safe to repeat |
+| Acceptance | The whole MVP flow through the real app wiring (`src/acceptance.int.test.ts`): register → upload → process → ask → cited answer → reopen → delete → purge |
+| Web | Proxy against real sockets (IP overwrite, host escape, streaming, aborts, uploads); SSE parsing; components with Testing Library |
