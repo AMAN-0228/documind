@@ -18,6 +18,17 @@ describe("AnswerText", () => {
     expect(container.querySelectorAll("ol > li")).toHaveLength(2);
   });
 
+  it("keeps the numbers written in the text, even when a list continues after a paragraph", () => {
+    const { container } = render(<AnswerText text={"Steps:\n3. Third\n4. Fourth"} />);
+    expect([...container.querySelectorAll("ol > li")].map((li) => (li as HTMLLIElement).value)).toEqual([3, 4]);
+  });
+
+  it("doesn't turn a wrapped line starting with a year into a list item", () => {
+    const { container } = render(<AnswerText text={"Revenue rose in\n2025. Costs fell [S1]."} />);
+    expect(container.querySelector("ol")).toBeNull();
+    expect(container.textContent).toContain("2025. Costs fell");
+  });
+
   it("never turns text into HTML", () => {
     const out = html('<img src=x onerror="alert(1)"> **<b>x</b>** [S1]');
     expect(out).not.toContain("<img");

@@ -7,7 +7,7 @@ import { Fragment, type ReactNode } from "react";
  */
 export function AnswerText({ text }: { text: string }) {
   const blocks: ReactNode[] = [];
-  let list: { ordered: boolean; items: string[] } | null = null;
+  let list: { ordered: boolean; items: Array<{ text: string; number?: number }> } | null = null;
   let paragraph: string[] = [];
 
   const flushParagraph = () => {
@@ -16,7 +16,8 @@ export function AnswerText({ text }: { text: string }) {
   };
   const flushList = () => {
     if (!list) return;
-    const items = list.items.map((item, i) => <li key={i}>{inline(item)}</li>);
+    // Each item keeps the number written in the text: an <ol> would otherwise renumber from 1.
+    const items = list.items.map((item, i) => <li key={i} value={item.number}>{inline(item.text)}</li>);
     blocks.push(
       list.ordered ? (
         <ol key={blocks.length} className="list-decimal space-y-1 pl-5">{items}</ol>
@@ -29,14 +30,14 @@ export function AnswerText({ text }: { text: string }) {
 
   for (const line of text.split("\n")) {
     const bullet = /^\s*[-*•]\s+(.*)$/.exec(line);
-    const numbered = /^\s*\d+[.)]\s+(.*)$/.exec(line);
-    const item = bullet ?? numbered;
-    if (item) {
+    // One or two digits only, so a wrapped line starting with a year ("2025. …") stays text.
+    const numbered = /^\s*(\d{1,2})[.)]\s+(.*)$/.exec(line);
+    if (bullet || numbered) {
       flushParagraph();
-      const ordered = numbered !== null && bullet === null;
+      const ordered = bullet === null;
       if (list && list.ordered !== ordered) flushList();
       list ??= { ordered, items: [] };
-      list.items.push(item[1]!);
+      list.items.push(bullet ? { text: bullet[1]! } : { text: numbered![2]!, number: Number(numbered![1]) });
     } else if (line.trim() === "") {
       flushParagraph();
       flushList();

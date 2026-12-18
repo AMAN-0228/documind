@@ -121,14 +121,14 @@ describe("MVP acceptance flow (real Postgres, Redis, BullMQ and disk; fake AI pr
     const jobs = await queue.getJobs(["waiting"]);
     expect(jobs).toHaveLength(1);
     const job = jobs[0]!;
-    const process = createProcessDocumentHandler({
+    const handleJob = createProcessDocumentHandler({
       repo: createPrismaProcessingRepository(db),
       storage,
       extract: extractText,
       embeddings,
       log: silentLogger,
     });
-    expect(await process({ id: job.id, data: job.data as DocumentProcessingJobData, attemptsMade: 0, opts: { attempts: 3 } })).toBe("completed");
+    expect(await handleJob({ id: job.id, data: job.data as DocumentProcessingJobData, attemptsMade: 0, opts: { attempts: 3 } })).toBe("completed");
     const listed = await agent.get("/documents");
     expect(listed.body.documents).toEqual([expect.objectContaining({ id: documentId, processingStatus: "COMPLETED" })]);
 

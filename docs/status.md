@@ -32,7 +32,7 @@ MVP complete: all eight steps done, and the acceptance flow passed on a fresh cl
 - Web (`apps/web`): custom Next.js server proxying `/api/*` with an overwritten `X-Forwarded-For` (D-44); `/login`, `/register`, `/documents` (upload, polling status list, delete), `/chat/[[...id]]` (conversation list, streamed answers, citation chips with excerpts, "Document deleted"). `pnpm dev:web` on port 3000.
 - Web hardening: security headers on pages (no CSP yet); answers render light Markdown (lists, bold, `[S1]` badges) as React elements, never HTML.
 - Samples: three fictional documents (PDF, DOCX, TXT) in `samples/` with known-answer questions in `samples/README.md` (seed for the Phase 2 evaluation set).
-- Tests: backend 272 unit, 40 integration (including `src/acceptance.int.test.ts`, the whole MVP flow); web 65. CI also builds the web app.
+- Tests: backend 272 unit, 40 integration (including `src/acceptance.int.test.ts`, the whole MVP flow); web 67. CI also builds the web app.
 - Backend integration tests (`*.int.test.ts`, `pnpm test:int`) cover the auth repository, Redis rate limiter, upload flow, processing (chunk write, idempotency, delete or purge during processing, sweeper), deletion (scoping, retrieval, purge, citation snapshots kept) and chat (retrieval isolation, HNSW with other workspaces' chunks closer, conversations repository). CI runs typecheck, unit and integration tests with Postgres + Redis containers.
 
 ## Last session (18 Dec 2026)
