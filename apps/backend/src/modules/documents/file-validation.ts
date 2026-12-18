@@ -8,6 +8,12 @@ const CANONICAL_MIME: Record<FileKind, string> = {
   txt: "text/plain",
 };
 
+/** The file kind for a stored document's MIME type (always canonical, see validateUpload), or null. */
+export function kindForMimeType(mimeType: string): FileKind | null {
+  const entry = Object.entries(CANONICAL_MIME).find(([, mime]) => mime === mimeType);
+  return entry ? (entry[0] as FileKind) : null;
+}
+
 const MAX_NAME_LENGTH = 255;
 
 export interface ValidatedFile {

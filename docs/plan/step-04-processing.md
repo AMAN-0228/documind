@@ -1,6 +1,6 @@
 # Step 4: Processing worker
 
-**Read first:** `../flows/upload-processing.md` (the "Worker pipeline" section onward), `../architecture/data-model.md` (pgvector notes). Confirm open questions Q2 (chunking) and Q6 (token counting) with the owner first. Make sure `ollama pull embeddinggemma` has been run on the Mac.
+**Read first:** `../flows/upload-processing.md` (the "Worker pipeline" section onward), `../architecture/data-model.md` (pgvector notes). Q2 (chunking) and Q6 (token counting) are settled as D-37 and D-38. Make sure `ollama pull embeddinggemma` has been run on the Mac.
 
 ## Scope
 

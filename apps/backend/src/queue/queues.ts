@@ -1,5 +1,7 @@
 import { Queue } from "bullmq";
 import type { Redis } from "ioredis";
+import { describeError } from "../lib/errors.ts";
+import { logger } from "../lib/logger.ts";
 
 export const DOCUMENT_PROCESSING_QUEUE = "document-processing";
 
@@ -10,7 +12,7 @@ export interface DocumentProcessingJobData {
 }
 
 export function createDocumentProcessingQueue(connection: Redis): Queue<DocumentProcessingJobData> {
-  return new Queue<DocumentProcessingJobData>(DOCUMENT_PROCESSING_QUEUE, {
+  const queue = new Queue<DocumentProcessingJobData>(DOCUMENT_PROCESSING_QUEUE, {
     connection,
     defaultJobOptions: {
       attempts: 3,
@@ -19,4 +21,7 @@ export function createDocumentProcessingQueue(connection: Redis): Queue<Document
       removeOnFail: { age: 7 * 24 * 3600 },
     },
   });
+  // Without a listener BullMQ prints every connection error to the console in full.
+  queue.on("error", (err) => logger.warn({ err: describeError(err) }, "Processing queue error"));
+  return queue;
 }

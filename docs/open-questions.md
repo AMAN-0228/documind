@@ -5,10 +5,8 @@
 | # | Question | Needed by | Current proposal |
 |---|---|---|---|
 | Q1 | Exact Gemini generation model; current free-tier limits; data terms | Step 5 | Check the current Gemini model list and terms at that step |
-| Q2 | Chunking parameters | Step 4 | ~500 tokens, ~75 overlap, split on paragraphs, don't merge across PDF pages unless a paragraph continues; tune in Phase 2 |
 | Q4 | Hosted demo target (web, API, worker, Postgres, Redis) | Phase 2 step 5 | One server running web, API and worker as Docker Compose containers; managed Postgres (pgvector) and Redis; R2 for files. Constraints and alternatives below. |
 | Q5 | Purge delay after soft delete | Step 6 | Purge immediately via cleanup job; no recycle bin |
-| Q6 | Token counting method for chunk sizes | Step 4 | Approximate (chars / 4) in MVP; exact tokenizer only if the evaluation shows it matters |
 
 ## Q4 notes: hosted deployment
 
@@ -19,4 +17,5 @@ Not decided; this records what constrains the choice.
 - **Set `TRUST_PROXY` for the chosen layout.** The default `loopback` (D-34) assumes Next.js and the API share a machine. Separate containers or servers need the proxy's address or subnet in `TRUST_PROXY`; the rule that the proxy overwrites `X-Forwarded-For` still holds (`flows/auth.md`).
 - **Cookies don't constrain it.** The browser only talks to Next.js (D-25), so any split keeps cookies same-site.
 - **No Ollama on the server.** The hosted demo uses Gemini embeddings in its own database (D-22).
+- **Give the worker time to stop.** On SIGTERM it finishes the job in progress (~11 s for a 310-page PDF), but `docker stop` kills after 10 s by default. Set a longer grace period (e.g. `stop_grace_period: 2m`) for the worker container; a killed job is re-run safely, just wastefully.
 - **Alternative:** Next.js on Vercel, with the API and worker on one container host. Workable, but Vercel's own `X-Forwarded-For` handling and the cross-host proxy need more changes to the IP and trust-proxy setup than a single host.

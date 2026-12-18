@@ -30,6 +30,10 @@ Collections · document versioning · team workspaces and roles · hybrid search
 
 See `roadmap.md` for when and how these come later.
 
+## Language (D-41)
+
+English is the language DocuMind is built, tested and evaluated for. Documents in other languages are accepted and processed (no language detection, no rejection: real documents mix languages), but search and answer quality for them is not tested or promised. Evaluation sets stay English.
+
 ## Acceptance flow
 
 A user registers → uploads a supported document → sees it move QUEUED → PROCESSING → COMPLETED → opens a chat → asks a question answerable from the document → gets a streamed answer with correct citations → later reopens that conversation.

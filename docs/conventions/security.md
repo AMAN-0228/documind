@@ -9,6 +9,7 @@
 - [ ] Non-GET requests with a foreign `Origin` are rejected (403).
 - [ ] Login/register rate-limited.
 - [ ] Uploads: size limit, extension + MIME + signature checks; stored outside any public directory under a generated key (never the user's file name).
+- [ ] Processing treats files as hostile: extracted text capped, PDF page cap, DOCX entry count and size checked before mammoth unpacks it: declared sizes, then each entry unpacked with a capped output so the real total is ≤ 50 MB (D-40). A crafted DOCX can't make the worker unpack more than that. Accepted MVP risk: pdf.js unpacks compressed PDF streams with no size cap, so a crafted PDF can still use a lot of memory; the real fix is extracting in a child process with a memory limit (post-MVP).
 - [ ] Document text treated as untrusted: delimited in prompts, flagged as data in the system prompt; the model has no tools in MVP.
 - [ ] Citations validated server-side; the model can't invent sources.
 - [ ] Raw SQL only through parameterized tagged templates.
