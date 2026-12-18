@@ -25,9 +25,10 @@ pnpm --filter @documind/backend db:generate   # generates the Prisma client
 # 3. Database
 pnpm --filter @documind/backend db:deploy     # applies prisma/migrations
 
-# 4. Run (two terminals)
+# 4. Run (three terminals)
 pnpm dev:api        # http://localhost:4000/health
 pnpm dev:worker
+pnpm dev:web        # http://localhost:3000 (proxies /api/* to the API)
 ```
 
 Checks: `pnpm typecheck` and `pnpm test`.

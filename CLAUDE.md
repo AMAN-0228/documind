@@ -47,7 +47,7 @@ pnpm install
 pnpm --filter @documind/backend db:generate       # Prisma client
 pnpm --filter @documind/backend db:deploy         # apply migrations
 pnpm db:migrate                                   # create a migration after editing schema.prisma
-pnpm dev:api | pnpm dev:worker                    # run (two terminals)
+pnpm dev:api | pnpm dev:worker | pnpm dev:web    # run (three terminals)
 pnpm typecheck && pnpm test                       # must pass before finishing
 ```
 

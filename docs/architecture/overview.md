@@ -6,7 +6,7 @@
 
 | Area | Choice |
 |---|---|
-| Frontend | Next.js (App Router), React, TypeScript, Tailwind; proxies `/api/*` to Express (D-25) |
+| Frontend | Next.js (App Router), React, TypeScript, Tailwind; a custom server proxies `/api/*` to Express (D-25, D-44) |
 | API | Express 5, TypeScript (ESM), zod validation, pino logging, helmet |
 | Database | PostgreSQL 16 + pgvector; Prisma 7 (driver adapter `@prisma/adapter-pg`); raw SQL for vectors |
 | Queue | Redis 7 + BullMQ |
@@ -49,7 +49,7 @@ apps/backend/
   src/queue/         queue names, job payload types
   src/server.ts      API entrypoint
   src/worker.ts      worker entrypoint
-apps/web/            Next.js app (Step 7)
+apps/web/            Next.js app: server.ts (custom server + /api proxy), app/ (routes), components/, lib/ (API client, SSE reader)
 docs/                these docs
 samples/             public sample documents only
 ```

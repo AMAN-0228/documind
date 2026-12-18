@@ -17,3 +17,10 @@ Next.js App Router app with Tailwind (+ shadcn/ui): `/login`, `/register`, `/doc
 ## Acceptance
 
 The full acceptance flow in `../product/scope.md` works in the browser.
+
+**As built:**
+- `/api/*` goes through a custom server (`apps/web/server.ts`) instead of `next.config` rewrites (D-44). Rewrites forwarded a spoofed `X-Forwarded-For` in a test; the proxy test now checks that it is overwritten.
+- Plain Tailwind components in `components/ui.tsx` instead of shadcn/ui: four small components didn't justify the generator and its dependencies.
+- Deletes use the browser's confirm dialog.
+- `/chat/[[...id]]` is one client component; switching conversations uses `history.pushState`, so a streaming answer isn't torn down by a navigation.
+- Checked in the browser: register → upload → Ready → ask → streamed answer with an S1 chip and excerpt → reload reopens it → after deleting the document the chip shows "Document deleted".
