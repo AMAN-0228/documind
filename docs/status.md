@@ -5,7 +5,7 @@
 
 ## Current stage
 
-MVP implementation. Step 6 (deletion) done and checked live (PR to open). Next: Step 7 (frontend), see `plan/step-07-frontend.md`.
+MVP implementation. Step 6 (deletion) done and checked live (PR #7 open). Next: Step 7 (frontend), see `plan/step-07-frontend.md`.
 
 ## Steps
 
@@ -29,13 +29,14 @@ MVP implementation. Step 6 (deletion) done and checked live (PR to open). Next: 
 - Processing (`src/modules/processing/`, `src/modules/embeddings/`, `src/worker.ts`): PDF/DOCX/TXT extraction with limits (D-40), normalize, chunker (D-37, D-38), Ollama provider (embeddinggemma prompts, batches of 32, 768-d check), job handler with permanent/transient failures, idempotent raw-SQL chunk write (D-28), sweeper (D-39). Gemini embeddings not implemented (worker refuses to start with it).
 - Chat (`src/modules/retrieval/`, `src/modules/chat/`): `/conversations` CRUD and `POST /conversations/:id/messages` (SSE); question embedding + raw-SQL vector search with HNSW iterative scan; prompt with escaped source blocks; Gemini streaming provider (`@google/genai`, abort on disconnect, no SDK retries); citation validation and snapshots; FAILED answers on any error or disconnect; 10 questions per user per minute.
 - Deletion: `DELETE /documents/:id` (soft delete, queued jobs removed best effort); the sweeper purges file then row on its next run (D-43). No trash.
-- Tests: 268 unit tests; 38 integration tests (`*.int.test.ts`, `pnpm test:int`) for the auth repository, Redis rate limiter, upload flow, processing (chunk write, idempotency, delete or purge during processing, sweeper), deletion (scoping, retrieval, purge, citation snapshots kept) and chat (retrieval isolation, HNSW with other workspaces' chunks closer, conversations repository). CI runs typecheck, unit and integration tests with Postgres + Redis containers.
+- Tests: 272 unit tests; 39 integration tests (`*.int.test.ts`, `pnpm test:int`) for the auth repository, Redis rate limiter, upload flow, processing (chunk write, idempotency, delete or purge during processing, sweeper), deletion (scoping, retrieval, purge, citation snapshots kept) and chat (retrieval isolation, HNSW with other workspaces' chunks closer, conversations repository). CI runs typecheck, unit and integration tests with Postgres + Redis containers.
 
 ## Last session (18 Dec 2026)
 
 - Step 5 merged (PR #6) after fixing all 9 review findings.
 - Step 6 implemented per `plan/step-06-deletion.md`. Q5 resolved as D-43 after discussion: full purge (D-19) on the sweeper's next run, no trash. Rejected: keeping deleted documents forever (full text stays in chunks, every query must skip them) and a 30-day trash (too long, no restore feature).
 - Purge lives in the sweeper (no separate cleanup job): file first, then row; a file error keeps the row for the next run. `LocalStorage.delete` now also removes the empty document folder.
+- PR #7 self-review, 6 findings fixed: purge pages past documents that keep failing; `(deleted_at)` index (generated migration tried to drop the HNSW index; line removed); worker ends quietly when a purged file is missing mid-job; fake returns running jobs; two test gaps.
 - Live check: upload → question cited the document → `DELETE` 202 → 404 and the next question no longer found it; the next sweeper run removed the row, file and folder.
 
 ## Blockers / watch items

@@ -252,6 +252,18 @@ describe("DELETE /documents/:id", () => {
     expect((await request(ctx.app).delete(`/documents/${id}`).set("Cookie", ada.cookie)).status).toBe(404);
   });
 
+  it("deletes a document whose job is running, leaving the job to stop itself", async () => {
+    const { ctx, ada } = await setup();
+    const id = await uploaded(ctx, ada);
+    const job = ctx.documents.repo.jobs.find((j) => j.documentId === id)!;
+    job.status = "PROCESSING";
+    ctx.documents.queue.running.add(job.id);
+    expect((await request(ctx.app).delete(`/documents/${id}`).set("Cookie", ada.cookie)).status).toBe(202);
+    expect((await request(ctx.app).get(`/documents/${id}`).set("Cookie", ada.cookie)).status).toBe(404);
+    expect(ctx.documents.queue.removed).toEqual([]);
+    expect(ctx.documents.queue.jobs.map((j) => j.processingJobId)).toEqual([job.id]);
+  });
+
   it("still deletes when the queue (Redis) is down", async () => {
     const { ctx, ada } = await setup();
     const id = await uploaded(ctx, ada);

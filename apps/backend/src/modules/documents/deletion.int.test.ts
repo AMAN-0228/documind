@@ -150,6 +150,28 @@ describe("purge (real Postgres + disk)", () => {
     expect(await sweeper().runOnce()).toMatchObject({ purged: 0, errors: 0 });
   });
 
+  it("pages past a document whose file can't be deleted (same deleted_at too)", async () => {
+    const ada = await seedUser();
+    const stuck = await seedDocument(ada.workspaceId);
+    await seedDocument(ada.workspaceId);
+    await seedDocument(ada.workspaceId);
+    const same = new Date();
+    await db.document.updateMany({ where: { workspaceId: ada.workspaceId }, data: { deletedAt: same } });
+    const failing = {
+      delete: async (key: string) => {
+        if (key === stuck.storageKey) throw new Error("EACCES: permission denied");
+        return storage.delete(key);
+      },
+    };
+    const s = createSweeper(
+      { repo: createPrismaSweeperRepository(db), queue: { getState: async () => "live", enqueue: async () => {} }, storage: failing, log: silentLogger },
+      { purgePerRun: 1 },
+    );
+    expect(await s.runOnce()).toMatchObject({ purged: 1 });
+    expect(await s.runOnce()).toMatchObject({ purged: 1 });
+    expect(await db.document.findMany({ select: { id: true } })).toEqual([{ id: stuck.documentId }]);
+  });
+
   it("purges a document whose file is already missing", async () => {
     const ada = await seedUser();
     const doc = await seedDocument(ada.workspaceId);

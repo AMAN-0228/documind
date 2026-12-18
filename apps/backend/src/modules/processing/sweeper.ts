@@ -3,7 +3,7 @@ import { describeError } from "../../lib/errors.ts";
 import type { DocumentProcessingJobData } from "../../queue/queues.ts";
 import type { StorageProvider } from "../storage/storage.ts";
 import { PROCESSING_MESSAGES } from "./errors.ts";
-import type { SweepCandidate, SweepCursor, SweeperRepository } from "./sweeper.repository.ts";
+import type { DeletedCursor, SweepCandidate, SweepCursor, SweeperRepository } from "./sweeper.repository.ts";
 
 /** What BullMQ knows about a job id: still to run or running, done (completed/failed), or nothing. */
 export type QueueJobState = "live" | "finished" | "missing";
@@ -27,6 +27,11 @@ export interface SweeperOptions {
   maxPerRun?: number;
   /** Soft-deleted documents purged per run; the rest wait for the next run. */
   purgePerRun?: number;
+  /**
+   * Deleted documents looked at per run, purged or not. Documents that keep failing (e.g. a file
+   * that can't be removed) are paged past, so they never hold up the rest beyond this many.
+   */
+  purgeScanPerRun?: number;
   now?: () => Date;
 }
 
@@ -72,6 +77,7 @@ export function createSweeper(
   const batchSize = options.batchSize ?? 100;
   const maxPerRun = options.maxPerRun ?? 1_000;
   const purgePerRun = options.purgePerRun ?? 50;
+  const purgeScanPerRun = Math.max(options.purgeScanPerRun ?? 500, purgePerRun);
   const now = options.now ?? (() => new Date());
   const log = deps.log.child({ component: "sweeper" });
 
@@ -149,16 +155,26 @@ export function createSweeper(
     }
 
     try {
-      for (const document of await deps.repo.findDeletedDocuments(purgePerRun)) {
-        try {
-          // File first: if the row went first and the file delete then failed, nothing would
-          // point at the file any more and it would never be cleaned up.
-          await deps.storage.delete(document.storageKey);
-          if (await deps.repo.purgeDocument(document.documentId)) report.purged++;
-        } catch (error) {
-          report.errors++;
-          log.error({ documentId: document.documentId, err: describeError(error) }, "Purging a deleted document failed");
+      let after: DeletedCursor | undefined;
+      let scanned = 0;
+      while (report.purged < purgePerRun && scanned < purgeScanPerRun) {
+        const page = await deps.repo.findDeletedDocuments({ limit: purgePerRun, after });
+        for (const document of page) {
+          if (report.purged >= purgePerRun || scanned >= purgeScanPerRun) break;
+          scanned++;
+          try {
+            // File first: if the row went first and the file delete then failed, nothing would
+            // point at the file any more and it would never be cleaned up.
+            await deps.storage.delete(document.storageKey);
+            if (await deps.repo.purgeDocument(document.documentId)) report.purged++;
+          } catch (error) {
+            report.errors++;
+            log.error({ documentId: document.documentId, err: describeError(error) }, "Purging a deleted document failed");
+          }
         }
+        const last = page.at(-1);
+        if (!last || page.length < purgePerRun) break;
+        after = { deletedAt: last.deletedAt, documentId: last.documentId };
       }
     } catch (error) {
       report.errors++;

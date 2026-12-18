@@ -122,7 +122,7 @@ interface FakeDocument extends DocumentView {
 interface FakeJob {
   id: string;
   documentId: string;
-  status: "QUEUED";
+  status: "QUEUED" | "PROCESSING" | "COMPLETED" | "FAILED";
   queueJobId: string | null;
 }
 
@@ -192,7 +192,7 @@ export class InMemoryDocumentsRepository implements DocumentsRepository {
     const doc = this.active(workspaceId).find((d) => d.id === documentId);
     if (!doc) return null;
     doc.deletedAt = new Date();
-    return { processingJobIds: this.jobs.filter((j) => j.documentId === documentId && j.status === "QUEUED").map((j) => j.id) };
+    return { processingJobIds: this.jobs.filter((j) => j.documentId === documentId && (j.status === "QUEUED" || j.status === "PROCESSING")).map((j) => j.id) };
   }
 }
 
@@ -223,6 +223,8 @@ export class InMemoryStorage implements StorageProvider {
 export class FakeProcessingQueue implements ProcessingQueue {
   jobs: DocumentProcessingJobData[] = [];
   removed: string[] = [];
+  /** Job ids a worker holds (locked): BullMQ's remove leaves them and resolves 0. */
+  running = new Set<string>();
   fail: Error | null = null;
 
   async enqueueProcessing(job: DocumentProcessingJobData) {
@@ -233,6 +235,7 @@ export class FakeProcessingQueue implements ProcessingQueue {
 
   async removeProcessing(processingJobId: string) {
     if (this.fail) throw this.fail;
+    if (this.running.has(processingJobId)) return "kept" as const;
     const before = this.jobs.length;
     this.jobs = this.jobs.filter((j) => j.processingJobId !== processingJobId);
     if (this.jobs.length === before) return "kept" as const;

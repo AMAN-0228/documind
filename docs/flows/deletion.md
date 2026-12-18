@@ -12,7 +12,7 @@ Deletion spans PostgreSQL, Redis/BullMQ and file storage. A SQL cascade can't de
 2. From now on the document is excluded from lists, retrieval, new chat context and the upload limit (every query filters `deleted_at IS NULL`).
 3. Remove its queued BullMQ jobs (`queue.remove(jobId)`, 2 s timeout). Best effort: "not found", "locked" (running) and Redis errors are logged and ignored, because step 4 covers them. A running job is not interrupted.
 4. A running worker re-checks `deleted_at` inside its final transaction and writes nothing (D-28).
-5. **Purge (D-43)**, in the worker's sweeper on its next run (every 60 s, up to 50 documents per run): delete the stored file and its now-empty document folder (missing file = success) → delete the document row (chunks and jobs cascade). The row delete re-checks `deleted_at IS NOT NULL`. A file delete error keeps the row, so the next run retries. No trash or recycle bin.
+5. **Purge (D-43)**, in the worker's sweeper on its next run (every 60 s, up to 50 purged and 500 looked at per run, so documents that keep failing are paged past and never block the rest): delete the stored file and its now-empty document folder (missing file = success) → delete the document row (chunks and jobs cascade). The row delete re-checks `deleted_at IS NOT NULL`. A file delete error keeps the row, so the next run retries. No trash or recycle bin.
 6. Purge is safe to repeat: each step tolerates its work already being done. A worker still finishing the document holds its row lock; the purge waits and the worker has already written nothing.
 
 ## Citations after a source is deleted (D-21)

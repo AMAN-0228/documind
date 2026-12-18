@@ -3,7 +3,7 @@ import { silentLogger } from "../../testing/processing-fakes.ts";
 import type { DocumentProcessingJobData } from "../../queue/queues.ts";
 import { PROCESSING_MESSAGES } from "./errors.ts";
 import { InMemoryStorage } from "../../testing/fakes.ts";
-import type { DeletedDocument, ReplaceResult, SweepCandidate, SweepCursor, SweeperRepository } from "./sweeper.repository.ts";
+import type { DeletedCursor, DeletedDocument, ReplaceResult, SweepCandidate, SweepCursor, SweeperRepository } from "./sweeper.repository.ts";
 import { createSweeper, type QueueJobState, type SweeperQueue } from "./sweeper.ts";
 
 class FakeSweeperRepo implements SweeperRepository {
@@ -17,7 +17,9 @@ class FakeSweeperRepo implements SweeperRepository {
   expired = 0;
   sessionsError: Error | null = null;
 
+  candidatesError: Error | null = null;
   async findCandidates(input: { queuedBefore: Date; processingBefore: Date; limit: number; after?: SweepCursor }) {
+    if (this.candidatesError) throw this.candidatesError;
     this.lastQuery = { queuedBefore: input.queuedBefore, processingBefore: input.processingBefore, limit: input.limit };
     this.queries++;
     const after = input.after;
@@ -44,8 +46,10 @@ class FakeSweeperRepo implements SweeperRepository {
   /** Soft-deleted documents still in the database. */
   deleted: DeletedDocument[] = [];
   purgedIds: string[] = [];
-  async findDeletedDocuments(limit: number) {
-    return this.deleted.slice(0, limit);
+  /** Kept in (deleted_at, id) order; pages are served after the cursor like the Prisma repository. */
+  async findDeletedDocuments({ limit, after }: { limit: number; after?: DeletedCursor }) {
+    const start = after ? this.deleted.findIndex((d) => d.documentId === after.documentId) + 1 : 0;
+    return this.deleted.slice(start, start + limit);
   }
   async purgeDocument(documentId: string) {
     const before = this.deleted.length;
@@ -211,7 +215,7 @@ describe("sweeper", () => {
 });
 
 describe("purging deleted documents", () => {
-  const doc = (id: string): DeletedDocument => ({ documentId: id, storageKey: `workspaces/w/documents/${id}/original.pdf` });
+  const doc = (id: string): DeletedDocument => ({ documentId: id, storageKey: `workspaces/w/documents/${id}/original.pdf`, deletedAt: T0 });
 
   it("deletes the file, then the row", async () => {
     repo.deleted = [doc("d1"), doc("d2")];
@@ -258,9 +262,30 @@ describe("purging deleted documents", () => {
     expect(repo.deleted).toHaveLength(2);
   });
 
+  it("pages past documents that keep failing, so they don't block the rest", async () => {
+    repo.deleted = [...Array.from({ length: 4 }, (_, i) => doc(`bad${i}`)), doc("good1"), doc("good2")];
+    storage.delete = async (key) => {
+      if (key.includes("bad")) throw new Error("EACCES: permission denied");
+    };
+    const s = createSweeper({ repo, queue, storage, log: silentLogger }, { now: () => NOW, purgePerRun: 2 });
+    expect(await s.runOnce()).toMatchObject({ purged: 2, errors: 4 });
+    expect(repo.purgedIds).toEqual(["good1", "good2"]);
+  });
+
+  it("stops looking after purgeScanPerRun documents", async () => {
+    repo.deleted = [...Array.from({ length: 5 }, (_, i) => doc(`bad${i}`)), doc("good")];
+    storage.delete = async () => {
+      throw new Error("EACCES: permission denied");
+    };
+    const s = createSweeper({ repo, queue, storage, log: silentLogger }, { now: () => NOW, purgePerRun: 2, purgeScanPerRun: 3 });
+    expect(await s.runOnce()).toMatchObject({ purged: 0, errors: 3 });
+  });
+
   it("still purges when the job checks and session cleanup fail", async () => {
+    repo.candidates = [queued];
+    repo.candidatesError = new Error("db hiccup");
     repo.sessionsError = new Error("db hiccup");
     repo.deleted = [doc("d1")];
-    expect((await sweeper().runOnce()).purged).toBe(1);
+    expect(await sweeper().runOnce()).toMatchObject({ purged: 1, errors: 2 });
   });
 });

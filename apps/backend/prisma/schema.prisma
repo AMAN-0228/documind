@@ -119,6 +119,8 @@ model Document {
   @@unique([id, workspaceId])
   @@index([workspaceId, deletedAt])
   @@index([workspaceId, checksum])
+  /// The sweeper's purge reads deleted documents across all workspaces in deleted_at order.
+  @@index([deletedAt])
   @@map("documents")
 }
 
