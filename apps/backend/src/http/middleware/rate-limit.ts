@@ -1,7 +1,7 @@
 import { createHmac } from "node:crypto";
 import type { Request, RequestHandler, Response } from "express";
 import type { Redis } from "ioredis";
-import { AppError } from "../../lib/errors.ts";
+import { AppError, describeError } from "../../lib/errors.ts";
 import { withTimeout } from "../../lib/timeout.ts";
 
 export interface RateLimitResult {
@@ -58,13 +58,21 @@ export interface RateLimitRule {
 
 const REFUND = "rateLimitRefund";
 
+export interface RateLimitOptions {
+  /**
+   * What a limiter (Redis) failure does. "closed" (default): the request fails with a 500, so auth
+   * endpoints never go unlimited. "open": the request goes through unlimited and a warning is
+   * logged, for endpoints where availability matters more than the limit (chat, D-42).
+   */
+  onLimiterError?: "closed" | "open";
+}
+
 /**
  * Counts the request against every rule and rejects with 429 if any rule is over its limit.
  * Counting happens up front, so parallel requests can't slip past the limit; a handler whose
  * attempt shouldn't count (a successful login) calls refundRateLimit to take it back.
- * A Redis failure propagates as a 500: auth endpoints fail closed rather than going unlimited.
  */
-export function rateLimit(limiter: RateLimiter, rules: RateLimitRule[]): RequestHandler {
+export function rateLimit(limiter: RateLimiter, rules: RateLimitRule[], options: RateLimitOptions = {}): RequestHandler {
   return async (req, res, next) => {
     let retryAfter = 0;
     const counted: string[] = [];
@@ -72,7 +80,16 @@ export function rateLimit(limiter: RateLimiter, rules: RateLimitRule[]): Request
       const id = rule.key(req);
       if (id === null) continue;
       const key = `rl:${rule.name}:${id}`;
-      const { count, resetInSec } = await limiter.hit(key, rule.windowSec);
+      let result: RateLimitResult;
+      try {
+        result = await limiter.hit(key, rule.windowSec);
+      } catch (err) {
+        if (options.onLimiterError !== "open") throw err;
+        req.log?.warn({ err: describeError(err), rule: rule.name }, "Rate limiter unavailable; request allowed without a limit");
+        next();
+        return;
+      }
+      const { count, resetInSec } = result;
       counted.push(key);
       if (count > rule.limit) retryAfter = Math.max(retryAfter, resetInSec);
     }

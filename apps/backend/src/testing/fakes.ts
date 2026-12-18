@@ -16,6 +16,10 @@ import { DocumentsService } from "../modules/documents/documents.service.ts";
 import type { StorageProvider } from "../modules/storage/storage.ts";
 import { assertValidKey } from "../modules/storage/storage.ts";
 import type { ProcessingQueue } from "../queue/enqueue.ts";
+import { ConversationsService } from "../modules/chat/conversations.service.ts";
+import { RetrievalService } from "../modules/retrieval/retrieval.service.ts";
+import { FakeLlm, FakeRetrievalRepository, InMemoryConversationsRepository } from "./chat-fakes.ts";
+import { FakeEmbeddingProvider } from "./processing-fakes.ts";
 import type { DocumentProcessingJobData } from "../queue/queues.ts";
 
 interface FakeUser extends AuthUser {
@@ -230,6 +234,12 @@ export interface TestContext {
   repo: InMemoryAuthRepository;
   limiter: InMemoryRateLimiter;
   documents: { repo: InMemoryDocumentsRepository; storage: InMemoryStorage; queue: FakeProcessingQueue };
+  chat: {
+    repo: InMemoryConversationsRepository;
+    retrieval: FakeRetrievalRepository;
+    embeddings: FakeEmbeddingProvider;
+    llm: FakeLlm;
+  };
   clock: { now: Date; advanceDays(days: number): void };
 }
 
@@ -238,6 +248,7 @@ export interface TestContextOptions {
   ttlDays?: number;
   maxDocuments?: number;
   maxUploadBytes?: number;
+  questionsPerMinute?: number;
 }
 
 export function createTestContext(options: TestContextOptions = {}): TestContext {
@@ -257,6 +268,12 @@ export function createTestContext(options: TestContextOptions = {}): TestContext
     storage: new InMemoryStorage(),
     queue: new FakeProcessingQueue(),
   };
+  const chat = {
+    repo: new InMemoryConversationsRepository(),
+    retrieval: new FakeRetrievalRepository(),
+    embeddings: new FakeEmbeddingProvider(),
+    llm: new FakeLlm(),
+  };
   const deps: AppDeps = {
     config: { appOrigin: TEST_ORIGIN, cookies: { secure: options.secureCookies ?? false }, rateLimitSecret: TEST_RATE_LIMIT_SECRET, trustProxy: ["loopback"] },
     health: { database: ok, redis: ok },
@@ -265,6 +282,15 @@ export function createTestContext(options: TestContextOptions = {}): TestContext
       service: new DocumentsService({ ...documents, maxDocuments: options.maxDocuments ?? 50 }),
       maxUploadBytes: options.maxUploadBytes ?? 20 * 1024 * 1024,
     },
+    conversations: {
+      service: new ConversationsService({
+        repo: chat.repo,
+        retrieval: new RetrievalService({ repo: chat.retrieval, embeddings: chat.embeddings }),
+        llm: chat.llm,
+      }),
+      rateLimiter: limiter,
+      questionsPerMinute: options.questionsPerMinute,
+    },
   };
-  return { app: createApp(deps), deps, repo, limiter, clock, documents };
+  return { app: createApp(deps), deps, repo, limiter, clock, documents, chat };
 }

@@ -5,7 +5,7 @@
 
 ## Current stage
 
-MVP implementation. Step 4 done and checked end to end with real Postgres, Redis and Ollama (PR #5 open). Next: Step 5 (retrieval + chat), see `plan/step-05-rag-chat.md`.
+MVP implementation. Step 5 (retrieval + chat) done and checked live with Gemini (PR open). Next: Step 6 (deletion), see `plan/step-06-deletion.md`.
 
 ## Steps
 
@@ -15,7 +15,7 @@ MVP implementation. Step 4 done and checked end to end with real Postgres, Redis
 | 2 | Auth: register (+ workspace), login, logout, me, sessions | Done |
 | 3 | Upload: storage, validation, document + job creation, enqueue, list/get | Done (integration tests run in CI only) |
 | 4 | Worker: extraction, chunking, Ollama embeddings, idempotent write, retries, sweeper | Done |
-| 5 | Retrieval + chat: vector search, prompt, Gemini SSE streaming, citations, history | Not started |
+| 5 | Retrieval + chat: vector search, prompt, Gemini SSE streaming, citations, history | Done |
 | 6 | Deletion: soft delete, job cancellation, cleanup/purge | Not started |
 | 7 | Frontend: auth pages, documents page, chat with citations | Not started |
 | 8 | Hardening: integration tests, README, MVP acceptance flow end to end | Not started |
@@ -27,16 +27,17 @@ MVP implementation. Step 4 done and checked end to end with real Postgres, Redis
 - Auth (`src/modules/auth/`): argon2id passwords, hashed session tokens with sliding expiry, `AuthRepository` (Prisma) behind an interface, routes for register/login/logout/me. Middleware: `requireAuth` (sets `req.auth`), `originCheck`, `rateLimit` (Redis fixed window). Test fakes in `src/testing/fakes.ts` (excluded from the build).
 - Documents (`src/modules/documents/`, `src/modules/storage/`, `src/queue/enqueue.ts`): `POST/GET /documents`, `GET /documents/:id`; file validation; `LocalStorage` under `STORAGE_DIR`; limit re-checked under a workspace lock; enqueue with `jobId = processing_jobs.id` on a fail-fast connection. All routers after `app.use(authenticated)` require a session (D-35).
 - Processing (`src/modules/processing/`, `src/modules/embeddings/`, `src/worker.ts`): PDF/DOCX/TXT extraction with limits (D-40), normalize, chunker (D-37, D-38), Ollama provider (embeddinggemma prompts, batches of 32, 768-d check), job handler with permanent/transient failures, idempotent raw-SQL chunk write (D-28), sweeper (D-39). Gemini embeddings not implemented (worker refuses to start with it).
-- Tests: 185 unit tests; integration tests (`*.int.test.ts`, `pnpm test:int`) for the auth repository, Redis rate limiter, upload flow and processing (chunk write, idempotency, delete during processing, sweeper). CI runs typecheck, unit and integration tests with Postgres + Redis containers.
+- Chat (`src/modules/retrieval/`, `src/modules/chat/`): `/conversations` CRUD and `POST /conversations/:id/messages` (SSE); question embedding + raw-SQL vector search with HNSW iterative scan; prompt with escaped source blocks; Gemini streaming provider (`@google/genai`, abort on disconnect, no SDK retries); citation validation and snapshots; FAILED answers on any error or disconnect; 10 questions per user per minute.
+- Tests: 255 unit tests; 32 integration tests (`*.int.test.ts`, `pnpm test:int`) for the auth repository, Redis rate limiter, upload flow, processing (chunk write, idempotency, delete during processing, sweeper) and chat (retrieval isolation, HNSW with other workspaces' chunks closer, conversations repository). CI runs typecheck, unit and integration tests with Postgres + Redis containers.
 
 ## Last session (18 Dec 2026)
 
-- Implemented Step 4 per `plan/step-04-processing.md`; Q2 and Q6 settled as D-37 and D-38. Also `TRUST_PROXY` (PR #4, D-34).
-- Beyond the plan: sweeper replaces finished/lost jobs with a new job row, max 3 per document (D-39); processing limits incl. DOCX zip check before unpacking (D-40); Ollama `truncate: false`; test documents generated in code.
-- Acceptance checks run locally: 132- and 310-page PDFs reach COMPLETED (670 chunks in ~15 s); Ollama killed mid-run → retried and completed; Redis killed for 40 s → job stalled, re-run skipped by the idempotency check, upload during the outage returned 201 and the sweeper enqueued it; SIGTERM mid-job → job finished, exit 0.
-- Fixed from those checks: empty `err: ""` and raw error dumps in logs (`describeError`, queue `error` listeners); shutdown ran twice under `tsx watch`; API shutdown now waits for in-flight requests.
-- Seen for later: search on a multilingual PDF returned other-language sections first (accepted under D-41: English tested, other languages best-effort); some PDFs have broken ligature mappings (`flows/upload-processing.md`).
-- PR #5 review, all 7 findings fixed: `markFailed` no longer touches a finished job/document; one lock order (document → job); sweeper pages through all candidates; pdf.js CMaps (CJK text was empty); unreadable PDF pages skipped, never retried; script-aware token estimate + Ollama `truncate: true` (D-38 amended); DOCX real unpacked size capped before mammoth (a 299 KB file unpacked 300 MB before). Language scope recorded as D-41. Residual risk: PDF stream bombs (`conventions/security.md`).
+- Step 4 merged (PR #5) after fixing all 7 review findings; language scope recorded as D-41.
+- Step 5 implemented per `plan/step-05-rag-chat.md`. Q1 resolved as D-42: `gemini-3.8-flash` via `GEMINI_MODEL`, no SDK retries, 429/503 → `LLM_BUSY`, 10 questions per user per minute, free-tier data terms (public sample documents only; hosted demo note added to Q4).
+- Found: pgvector 1.0 already defaults `hnsw.iterative_scan` to `strict_order`; retrieval sets it explicitly anyway, and an integration test shows the index returns 0 of 6 chunks without it when other workspaces' chunks are closer.
+- Live check with real Gemini (made-up sample document): upload → COMPLETED → streamed answer citing the right chunk; out-of-scope question → "couldn't find" with no citations; history reloads; failures saved as FAILED. `gemini-3.8-flash` (code default, D-42) took 74–112 s or timed out on the free tier (503/504 from Google); `gemini-3.5-flash-lite` answered in ~2 s with correct citations, so it is now the default (D-42 amended); compare answer quality in Phase 2.
+- The API now refuses to start without `GEMINI_API_KEY`.
+- PR #6 self-review, 9 findings fixed: history leaves out failed exchanges (an unanswered question was merged into the next prompt); default model now `gemini-3.5-flash-lite` (D-42 amended); complete answers saved even after a late disconnect; questions validated before rate limiting and 404s refunded; chat fails open when Redis is down; citation ranges and leading zeros; deleting a conversation mid-answer ends quietly; titles limited to 80; `.env.example` comment.
 
 ## Blockers / watch items
 
