@@ -13,3 +13,10 @@
 ## Done when
 
 The acceptance flow passes on a fresh clone following only the README. Then Phase 2 starts (`../product/roadmap.md`).
+
+## As built (18 Dec 2026)
+
+- **Samples:** fictional instead of public documents. They are written for the repo (CC0) and so are safe for Gemini's free tier (D-42). Known-answer questions are in `samples/README.md`.
+- **Acceptance:** `apps/backend/src/acceptance.int.test.ts` runs the flow in CI with fake AI providers. A manual run on a fresh clone with real Ollama and Gemini passed (see `status.md`).
+- **Security pass:** every item in `conventions/security.md` checked. Added page security headers; CSP stays a known limitation (it needs Next.js nonces).
+- **Screenshots** are in `docs/images/` (taken with the sample documents). No GIF.

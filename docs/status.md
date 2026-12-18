@@ -5,7 +5,7 @@
 
 ## Current stage
 
-MVP implementation. Step 7 (frontend) done and checked in the browser (PR #8). Next: Step 8 (hardening), see `plan/step-08-hardening.md`.
+MVP complete: all eight steps done, and the acceptance flow passed on a fresh clone following only the README (18 Dec 2026). Next: Phase 2 (`product/roadmap.md`), starting with the evaluation set.
 
 ## Steps
 
@@ -18,7 +18,7 @@ MVP implementation. Step 7 (frontend) done and checked in the browser (PR #8). N
 | 5 | Retrieval + chat: vector search, prompt, Gemini SSE streaming, citations, history | Done |
 | 6 | Deletion: soft delete, job cancellation, cleanup/purge | Done |
 | 7 | Frontend: auth pages, documents page, chat with citations | Done |
-| 8 | Hardening: integration tests, README, MVP acceptance flow end to end | Not started |
+| 8 | Hardening: integration tests, README, MVP acceptance flow end to end | Done |
 
 ## What exists in code
 
@@ -30,17 +30,26 @@ MVP implementation. Step 7 (frontend) done and checked in the browser (PR #8). N
 - Chat (`src/modules/retrieval/`, `src/modules/chat/`): `/conversations` CRUD and `POST /conversations/:id/messages` (SSE); question embedding + raw-SQL vector search with HNSW iterative scan; prompt with escaped source blocks; Gemini streaming provider (`@google/genai`, abort on disconnect, no SDK retries); citation validation and snapshots; FAILED answers on any error or disconnect; 10 questions per user per minute.
 - Deletion: `DELETE /documents/:id` (soft delete, queued jobs removed best effort); the sweeper purges file then row on its next run (D-43). No trash.
 - Web (`apps/web`): custom Next.js server proxying `/api/*` with an overwritten `X-Forwarded-For` (D-44); `/login`, `/register`, `/documents` (upload, polling status list, delete), `/chat/[[...id]]` (conversation list, streamed answers, citation chips with excerpts, "Document deleted"). `pnpm dev:web` on port 3000.
-- Tests: backend 272 unit, 39 integration; web 59 (proxy against real sockets, SSE reader, components with Testing Library). CI also builds the web app.
+- Web hardening: security headers on pages (no CSP yet); answers render light Markdown (lists, bold, `[S1]` badges) as React elements, never HTML.
+- Samples: three fictional documents (PDF, DOCX, TXT) in `samples/` with known-answer questions in `samples/README.md` (seed for the Phase 2 evaluation set).
+- Tests: backend 272 unit, 40 integration (including `src/acceptance.int.test.ts`, the whole MVP flow); web 65. CI also builds the web app.
 - Backend integration tests (`*.int.test.ts`, `pnpm test:int`) cover the auth repository, Redis rate limiter, upload flow, processing (chunk write, idempotency, delete or purge during processing, sweeper), deletion (scoping, retrieval, purge, citation snapshots kept) and chat (retrieval isolation, HNSW with other workspaces' chunks closer, conversations repository). CI runs typecheck, unit and integration tests with Postgres + Redis containers.
 
 ## Last session (18 Dec 2026)
 
-- Step 6 merged (PR #7) after fixing its 6 review findings; working in a loop now: build → review → fix → merge → next step.
-- Step 7 built per `plan/step-07-frontend.md`. Measured that `next.config` rewrites forward a client-sent `X-Forwarded-For` unchanged, so `/api/*` goes through a custom server with its own proxy instead (D-44).
-- Browser check (made-up sample document): register → upload → Ready → question → streamed answer citing S1 with its excerpt → reload reopens the chat → after deleting the document the chip shows "Document deleted". A spoofed `X-Forwarded-For: 6.6.6.6` reached the API as the real address.
-- Bug found in that check and fixed with a test: the first question's stream was aborted by the URL change that follows creating the conversation.
-- PR #8 self-review, 5 findings fixed: the proxy could be steered to another host with `/api//host/...` (cookies included), now the target is always the API origin plus the path; https API support; conversation picker on small screens; document list refreshed per conversation; upload pass-through test.
-- `next dev` writes `apps/web/AGENTS.md`; it is git-ignored (project rules live in CLAUDE.md).
+- Steps 6 and 7 merged (PRs #7 and #8) after fixing their review findings. Working in a loop: build → review → fix → merge → next step.
+- Step 8:
+  - acceptance integration test;
+  - README rewrite: pitch, screenshots in `docs/images/`, mermaid architecture, decisions, known limitations;
+  - fictional samples;
+  - security checklist ticked against the code (`conventions/security.md`);
+  - Node >= 22.18.
+- Fresh-clone acceptance:
+  - clone → `pnpm install` → `.env` from the example plus the Gemini key → generate → deploy on an empty database;
+  - three terminals → register → upload the 3 samples (all Ready) → questions on each answered with correct S1 citations, and "couldn't find" for the CEO question;
+  - reload reopens the chat;
+  - delete the DOCX → chip "Document deleted" → the sweeper purged the row, file and folder.
+- Found in that run: Enter is ignored while an answer streams, with no explanation. The hint line now says so (composer test).
 
 ## Blockers / watch items
 

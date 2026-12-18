@@ -41,7 +41,9 @@ export function Composer({ disabled, busy, onSend }: { disabled?: boolean; busy:
         className="block w-full resize-none border-0 bg-transparent px-2 py-1.5 text-sm placeholder:text-slate-400 focus:outline-none"
       />
       <div className="flex items-center justify-between px-2 pt-1">
-        <span className="text-xs text-slate-400">Enter to send · Shift+Enter for a new line</span>
+        <span className="text-xs text-slate-400" aria-live="polite">
+          {busy ? "Answering… you can send your next question when it finishes" : "Enter to send · Shift+Enter for a new line"}
+        </span>
         <Button type="submit" disabled={!canSend}>
           {busy && <Spinner />}
           Send
