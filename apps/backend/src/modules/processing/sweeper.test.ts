@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { silentLogger } from "../../testing/processing-fakes.ts";
 import type { DocumentProcessingJobData } from "../../queue/queues.ts";
 import { PROCESSING_MESSAGES } from "./errors.ts";
-import type { ReplaceResult, SweepCandidate, SweepCursor, SweeperRepository } from "./sweeper.repository.ts";
+import { InMemoryStorage } from "../../testing/fakes.ts";
+import type { DeletedDocument, ReplaceResult, SweepCandidate, SweepCursor, SweeperRepository } from "./sweeper.repository.ts";
 import { createSweeper, type QueueJobState, type SweeperQueue } from "./sweeper.ts";
 
 class FakeSweeperRepo implements SweeperRepository {
@@ -40,6 +41,19 @@ class FakeSweeperRepo implements SweeperRepository {
     if (this.sessionsError) throw this.sessionsError;
     return this.expired;
   }
+  /** Soft-deleted documents still in the database. */
+  deleted: DeletedDocument[] = [];
+  purgedIds: string[] = [];
+  async findDeletedDocuments(limit: number) {
+    return this.deleted.slice(0, limit);
+  }
+  async purgeDocument(documentId: string) {
+    const before = this.deleted.length;
+    this.deleted = this.deleted.filter((d) => d.documentId !== documentId);
+    if (this.deleted.length === before) return false;
+    this.purgedIds.push(documentId);
+    return true;
+  }
 }
 
 class FakeSweeperQueue implements SweeperQueue {
@@ -58,7 +72,8 @@ class FakeSweeperQueue implements SweeperQueue {
 const NOW = new Date("2026-12-18T12:00:00Z");
 let repo: FakeSweeperRepo;
 let queue: FakeSweeperQueue;
-const sweeper = () => createSweeper({ repo, queue, log: silentLogger }, { now: () => NOW });
+let storage: InMemoryStorage;
+const sweeper = () => createSweeper({ repo, queue, storage, log: silentLogger }, { now: () => NOW });
 
 const T0 = new Date("2026-12-18T10:00:00Z");
 const queued: SweepCandidate = { processingJobId: "job-q", documentId: "doc-q", status: "QUEUED", createdAt: T0 };
@@ -76,6 +91,7 @@ const many = (n: number, prefix: string): SweepCandidate[] =>
 beforeEach(() => {
   repo = new FakeSweeperRepo();
   queue = new FakeSweeperQueue();
+  storage = new InMemoryStorage();
 });
 
 describe("sweeper", () => {
@@ -101,7 +117,7 @@ describe("sweeper", () => {
 
   it("checks at most maxPerRun candidates per run", async () => {
     repo.candidates = many(30, "q");
-    const s = createSweeper({ repo, queue, log: silentLogger }, { now: () => NOW, batchSize: 10, maxPerRun: 25 });
+    const s = createSweeper({ repo, queue, storage, log: silentLogger }, { now: () => NOW, batchSize: 10, maxPerRun: 25 });
     const report = await s.runOnce();
     expect(report.checked).toBe(25);
     expect(queue.enqueued).toHaveLength(25);
@@ -182,7 +198,7 @@ describe("sweeper", () => {
   });
 
   it("stops its timer", async () => {
-    const s = createSweeper({ repo, queue, log: silentLogger }, { intervalMs: 5, now: () => NOW });
+    const s = createSweeper({ repo, queue, storage, log: silentLogger }, { intervalMs: 5, now: () => NOW });
     s.start();
     await new Promise((r) => setTimeout(r, 30));
     await s.stop();
@@ -191,5 +207,60 @@ describe("sweeper", () => {
     await new Promise((r) => setTimeout(r, 30));
     expect(runs).not.toBeNull();
     expect(repo.lastQuery).toBeNull();
+  });
+});
+
+describe("purging deleted documents", () => {
+  const doc = (id: string): DeletedDocument => ({ documentId: id, storageKey: `workspaces/w/documents/${id}/original.pdf` });
+
+  it("deletes the file, then the row", async () => {
+    repo.deleted = [doc("d1"), doc("d2")];
+    await storage.write(doc("d1").storageKey, Buffer.from("a"));
+    await storage.write(doc("d2").storageKey, Buffer.from("b"));
+    const report = await sweeper().runOnce();
+    expect(report.purged).toBe(2);
+    expect(repo.purgedIds).toEqual(["d1", "d2"]);
+    expect(storage.files.size).toBe(0);
+  });
+
+  it("purges a document whose file is already gone", async () => {
+    repo.deleted = [doc("d1")];
+    expect((await sweeper().runOnce()).purged).toBe(1);
+  });
+
+  it("keeps the row when the file can't be deleted, and retries on the next run", async () => {
+    repo.deleted = [doc("d1"), doc("d2")];
+    const realDelete = storage.delete.bind(storage);
+    storage.delete = async (key) => {
+      if (key.includes("d1")) throw new Error("EACCES: permission denied");
+      return realDelete(key);
+    };
+    const first = await sweeper().runOnce();
+    expect(first).toMatchObject({ purged: 1, errors: 1 });
+    expect(repo.deleted.map((d) => d.documentId)).toEqual(["d1"]);
+
+    storage.delete = realDelete;
+    expect((await sweeper().runOnce()).purged).toBe(1);
+    expect(repo.deleted).toEqual([]);
+  });
+
+  it("is harmless to repeat", async () => {
+    repo.deleted = [doc("d1")];
+    await sweeper().runOnce();
+    const again = await sweeper().runOnce();
+    expect(again).toMatchObject({ purged: 0, errors: 0 });
+  });
+
+  it("purges at most purgePerRun documents per run", async () => {
+    repo.deleted = Array.from({ length: 5 }, (_, i) => doc(`d${i}`));
+    const s = createSweeper({ repo, queue, storage, log: silentLogger }, { now: () => NOW, purgePerRun: 3 });
+    expect((await s.runOnce()).purged).toBe(3);
+    expect(repo.deleted).toHaveLength(2);
+  });
+
+  it("still purges when the job checks and session cleanup fail", async () => {
+    repo.sessionsError = new Error("db hiccup");
+    repo.deleted = [doc("d1")];
+    expect((await sweeper().runOnce()).purged).toBe(1);
   });
 });

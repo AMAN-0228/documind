@@ -187,6 +187,13 @@ export class InMemoryDocumentsRepository implements DocumentsRepository {
     const doc = this.active(workspaceId).find((d) => d.id === documentId);
     return doc ? this.view(doc) : null;
   }
+
+  async softDelete(workspaceId: string, documentId: string) {
+    const doc = this.active(workspaceId).find((d) => d.id === documentId);
+    if (!doc) return null;
+    doc.deletedAt = new Date();
+    return { processingJobIds: this.jobs.filter((j) => j.documentId === documentId && j.status === "QUEUED").map((j) => j.id) };
+  }
 }
 
 /** StorageProvider in memory, with the same key rules as LocalStorage. */
@@ -215,12 +222,22 @@ export class InMemoryStorage implements StorageProvider {
 /** Records enqueued jobs; set `fail` to simulate Redis being down. */
 export class FakeProcessingQueue implements ProcessingQueue {
   jobs: DocumentProcessingJobData[] = [];
+  removed: string[] = [];
   fail: Error | null = null;
 
   async enqueueProcessing(job: DocumentProcessingJobData) {
     if (this.fail) throw this.fail;
     this.jobs.push(job);
     return job.processingJobId;
+  }
+
+  async removeProcessing(processingJobId: string) {
+    if (this.fail) throw this.fail;
+    const before = this.jobs.length;
+    this.jobs = this.jobs.filter((j) => j.processingJobId !== processingJobId);
+    if (this.jobs.length === before) return "kept" as const;
+    this.removed.push(processingJobId);
+    return "removed" as const;
   }
 }
 

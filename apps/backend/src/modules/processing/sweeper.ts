@@ -1,6 +1,7 @@
 import type { Logger } from "pino";
 import { describeError } from "../../lib/errors.ts";
 import type { DocumentProcessingJobData } from "../../queue/queues.ts";
+import type { StorageProvider } from "../storage/storage.ts";
 import { PROCESSING_MESSAGES } from "./errors.ts";
 import type { SweepCandidate, SweepCursor, SweeperRepository } from "./sweeper.repository.ts";
 
@@ -24,6 +25,8 @@ export interface SweeperOptions {
   batchSize?: number;
   /** Candidates checked per run; the rest wait for the next run. */
   maxPerRun?: number;
+  /** Soft-deleted documents purged per run; the rest wait for the next run. */
+  purgePerRun?: number;
   now?: () => Date;
 }
 
@@ -33,6 +36,7 @@ export interface SweepReport {
   replaced: number;
   exhausted: number;
   expiredSessions: number;
+  purged: number;
   errors: number;
 }
 
@@ -52,11 +56,13 @@ export interface Sweeper {
  *   would be ignored. After `maxJobsPerDocument` rows the document is marked FAILED instead;
  * - a job BullMQ still has (waiting, delayed or active) is left alone: BullMQ restarts jobs whose
  *   worker died on its own;
- * - expired sessions are deleted.
- * Purging soft-deleted documents is added in Step 6.
+ * - expired sessions are deleted;
+ * - soft-deleted documents are purged on the next run (D-19, D-43): file first, then the row
+ *   (chunks and jobs cascade). A file that can't be deleted keeps the row, so the next run tries again; every step
+ *   tolerates its work being done already, so purging is safe to repeat.
  */
 export function createSweeper(
-  deps: { repo: SweeperRepository; queue: SweeperQueue; log: Logger },
+  deps: { repo: SweeperRepository; queue: SweeperQueue; storage: Pick<StorageProvider, "delete">; log: Logger },
   options: SweeperOptions = {},
 ): Sweeper {
   const intervalMs = options.intervalMs ?? 60_000;
@@ -65,6 +71,7 @@ export function createSweeper(
   const maxJobs = options.maxJobsPerDocument ?? 3;
   const batchSize = options.batchSize ?? 100;
   const maxPerRun = options.maxPerRun ?? 1_000;
+  const purgePerRun = options.purgePerRun ?? 50;
   const now = options.now ?? (() => new Date());
   const log = deps.log.child({ component: "sweeper" });
 
@@ -101,7 +108,7 @@ export function createSweeper(
   }
 
   async function run(): Promise<SweepReport> {
-    const report: SweepReport = { checked: 0, requeued: 0, replaced: 0, exhausted: 0, expiredSessions: 0, errors: 0 };
+    const report: SweepReport = { checked: 0, requeued: 0, replaced: 0, exhausted: 0, expiredSessions: 0, purged: 0, errors: 0 };
     const at = now();
     try {
       // Page through every candidate (keyset pagination), not just the oldest page: during a
@@ -139,6 +146,23 @@ export function createSweeper(
     } catch (error) {
       report.errors++;
       log.error({ err: describeError(error) }, "Deleting expired sessions failed");
+    }
+
+    try {
+      for (const document of await deps.repo.findDeletedDocuments(purgePerRun)) {
+        try {
+          // File first: if the row went first and the file delete then failed, nothing would
+          // point at the file any more and it would never be cleaned up.
+          await deps.storage.delete(document.storageKey);
+          if (await deps.repo.purgeDocument(document.documentId)) report.purged++;
+        } catch (error) {
+          report.errors++;
+          log.error({ documentId: document.documentId, err: describeError(error) }, "Purging a deleted document failed");
+        }
+      }
+    } catch (error) {
+      report.errors++;
+      log.error({ err: describeError(error) }, "Finding deleted documents failed");
     }
     return report;
   }

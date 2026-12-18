@@ -31,6 +31,20 @@ describe("LocalStorage", () => {
     expect(await readdir(path.join(root, "a"))).toEqual(["b.txt"]);
   });
 
+  it("removes the document's folder once it is empty, but keeps shared parent folders", async () => {
+    await storage.write("workspaces/w1/documents/d1/original.pdf", Buffer.from("a"));
+    await storage.write("workspaces/w1/documents/d2/original.pdf", Buffer.from("b"));
+    await storage.delete("workspaces/w1/documents/d1/original.pdf");
+    expect(await readdir(path.join(root, "workspaces/w1/documents"))).toEqual(["d2"]);
+  });
+
+  it("keeps a folder that still has other files", async () => {
+    await storage.write("a/one.txt", Buffer.from("1"));
+    await storage.write("a/two.txt", Buffer.from("2"));
+    await storage.delete("a/one.txt");
+    expect(await readdir(path.join(root, "a"))).toEqual(["two.txt"]);
+  });
+
   it("treats deleting a missing file as success", async () => {
     await expect(storage.delete("nope/missing.txt")).resolves.toBeUndefined();
   });

@@ -1,19 +1,19 @@
 # Deletion flow
 
-**Read when:** implementing or changing any delete. **Owns:** deletion orchestration and retention rules (D-19, D-21).
+**Read when:** implementing or changing any delete. **Owns:** deletion orchestration and retention rules (D-19, D-21, D-43).
+
+Code: `documents/documents.service.ts` (`delete`), `documents/documents.repository.ts` (`softDelete`), `queue/enqueue.ts` (`removeProcessing`), `processing/sweeper.ts` (purge phase), `storage/local-storage.ts` (`delete`).
 
 Deletion spans PostgreSQL, Redis/BullMQ and file storage. A SQL cascade can't delete files or stop a running worker, so **never implement deletion as a bare `DELETE ... CASCADE`.**
 
 ## Document delete (Step 6): `DELETE /documents/:id` → 202
 
-1. Transaction: set `deleted_at = now()` (404 if not in the user's workspace or already deleted).
-2. From now on the document is excluded from lists, retrieval and new chat context (every query filters `deleted_at IS NULL`).
-3. Remove queued BullMQ jobs for its processing jobs (`queue.remove(jobId)`; ignore "not found" or "locked").
-4. A running worker re-checks `deleted_at` inside its final transaction and stops (D-28).
-5. Cleanup (in the sweeper, or a `cleanup` job enqueued right away): delete the stored file (missing file = success) → delete the document row (chunks and jobs cascade).
-6. Cleanup is safe to retry: each step tolerates its work already being done.
-
-No recycle bin in MVP. Purge timing: open question Q5 (proposal: right away).
+1. Transaction: set `deleted_at = now()` and read the document's QUEUED/PROCESSING job ids (404 if not in the user's workspace or already deleted).
+2. From now on the document is excluded from lists, retrieval, new chat context and the upload limit (every query filters `deleted_at IS NULL`).
+3. Remove its queued BullMQ jobs (`queue.remove(jobId)`, 2 s timeout). Best effort: "not found", "locked" (running) and Redis errors are logged and ignored, because step 4 covers them. A running job is not interrupted.
+4. A running worker re-checks `deleted_at` inside its final transaction and writes nothing (D-28).
+5. **Purge (D-43)**, in the worker's sweeper on its next run (every 60 s, up to 50 documents per run): delete the stored file and its now-empty document folder (missing file = success) → delete the document row (chunks and jobs cascade). The row delete re-checks `deleted_at IS NOT NULL`. A file delete error keeps the row, so the next run retries. No trash or recycle bin.
+6. Purge is safe to repeat: each step tolerates its work already being done. A worker still finishing the document holds its row lock; the purge waits and the worker has already written nothing.
 
 ## Citations after a source is deleted (D-21)
 

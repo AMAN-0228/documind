@@ -35,6 +35,18 @@ export interface SweeperRepository {
   setQueueJobId(processingJobId: string): Promise<void>;
   /** Removes expired sessions; returns how many. */
   deleteExpiredSessions(now: Date): Promise<number>;
+  /** Soft-deleted documents still to purge, longest-deleted first. */
+  findDeletedDocuments(limit: number): Promise<DeletedDocument[]>;
+  /**
+   * Deletes the row of a soft-deleted document; its chunks and processing jobs cascade. Never
+   * touches a document that isn't marked deleted. False if it was already gone.
+   */
+  purgeDocument(documentId: string): Promise<boolean>;
+}
+
+export interface DeletedDocument {
+  documentId: string;
+  storageKey: string;
 }
 
 export function createPrismaSweeperRepository(db: Db): SweeperRepository {
@@ -109,6 +121,23 @@ export function createPrismaSweeperRepository(db: Db): SweeperRepository {
     async deleteExpiredSessions(now) {
       const result = await db.session.deleteMany({ where: { expiresAt: { lte: now } } });
       return result.count;
+    },
+
+    async findDeletedDocuments(limit) {
+      const rows = await db.document.findMany({
+        where: { deletedAt: { not: null } },
+        orderBy: [{ deletedAt: "asc" }, { id: "asc" }],
+        take: limit,
+        select: { id: true, storageKey: true },
+      });
+      return rows.map((row) => ({ documentId: row.id, storageKey: row.storageKey }));
+    },
+
+    async purgeDocument(documentId) {
+      // A worker still finishing this document holds its row lock (completeWithChunks, markFailed);
+      // the delete waits for it, and the worker has already seen deleted_at and written nothing.
+      const result = await db.document.deleteMany({ where: { id: documentId, deletedAt: { not: null } } });
+      return result.count > 0;
     },
   };
 }

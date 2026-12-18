@@ -8,6 +8,11 @@ export const PROCESS_DOCUMENT_JOB = "process-document";
 export interface ProcessingQueue {
   /** Returns the queue's job id, which is always `processingJobId` (D-27). */
   enqueueProcessing(job: DocumentProcessingJobData): Promise<string>;
+  /**
+   * Takes a job off the queue if it hasn't started. "kept" if it is running (locked by a worker)
+   * or already gone: a running job re-checks the deletion itself (D-28).
+   */
+  removeProcessing(processingJobId: string): Promise<"removed" | "kept">;
 }
 
 /**
@@ -30,6 +35,11 @@ export function createBullProcessingQueue(
         "enqueue processing job",
       );
       return job.id ?? data.processingJobId;
+    },
+    async removeProcessing(processingJobId) {
+      // Resolves 0 (rather than throwing) when the job doesn't exist or a worker holds its lock.
+      const removed = await withTimeout(queue.remove(processingJobId), timeoutMs, "remove processing job");
+      return removed === 1 ? "removed" : "kept";
     },
   };
 }
