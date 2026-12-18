@@ -1,0 +1,20 @@
+Kestrel Bikes - Warranty Policy
+(This is a fictional document written for testing DocuMind.)
+
+What is covered
+Kestrel Bikes guarantees its aluminium and steel frames for 10 years from the date of purchase against defects in materials and workmanship. Carbon frames are covered for 5 years. Forks, wheels, brakes and gears are covered for 2 years.
+
+What is not covered
+The warranty does not cover normal wear and tear of tyres, brake pads, chains and saddles, damage from crashes or misuse, or bikes used for commercial rental. Changes made by an unauthorised workshop end the warranty for the affected part.
+
+E-bike batteries
+E-bike batteries are covered for 3 years or 800 full charge cycles, whichever comes first. A battery that holds less than 70 percent of its original capacity within that period is replaced free of charge.
+
+How to make a claim
+Bring the bike and the original receipt to any Kestrel dealer. The dealer sends photos and the frame number to Kestrel, which decides within 10 working days. If a claim is accepted, Kestrel repairs or replaces the part; if the exact model is no longer made, the closest current model is offered.
+
+Crash replacement
+Owners whose frame is damaged in a crash within the first 3 years can buy a replacement frame at 40 percent off the list price, once per bike.
+
+Contact
+Warranty team: warranty@kestrel-bikes.example, open Monday to Friday, 9:00 to 17:00.
