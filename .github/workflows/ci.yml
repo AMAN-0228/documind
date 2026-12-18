@@ -48,4 +48,5 @@ jobs:
       - run: pnpm --filter @documind/backend db:generate
       - run: pnpm typecheck
       - run: pnpm test
+      - run: pnpm --filter @documind/web build
       - run: pnpm test:int
