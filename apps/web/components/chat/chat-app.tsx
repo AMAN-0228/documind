@@ -67,15 +67,20 @@ export function ChatApp() {
     }
   }, [fail]);
 
+  /** Which documents still exist (for "Document deleted" chips) and how many are ready. */
+  const loadDocuments = useCallback(async () => {
+    try {
+      const { documents } = await api<{ documents: DocumentItem[] }>("/documents");
+      setDocumentIds(new Set(documents.map((d) => d.id)));
+      setReadyCount(documents.filter((d) => d.processingStatus === "COMPLETED").length);
+    } catch (err) {
+      fail(err);
+    }
+  }, [fail]);
+
   useEffect(() => {
     void loadConversations();
-    api<{ documents: DocumentItem[] }>("/documents")
-      .then(({ documents }) => {
-        setDocumentIds(new Set(documents.map((d) => d.id)));
-        setReadyCount(documents.filter((d) => d.processingStatus === "COMPLETED").length);
-      })
-      .catch(fail);
-  }, [loadConversations, fail]);
+  }, [loadConversations]);
 
   // Load the thread whenever the URL's conversation changes.
   useEffect(() => {
@@ -90,11 +95,14 @@ export function ChatApp() {
     if (!activeId) {
       setMessages([]);
       setThreadState("idle");
+      void loadDocuments();
       return;
     }
     let cancelled = false;
     setThreadState("loading");
     setMessages([]);
+    // Refreshed per conversation, so a document deleted meanwhile (e.g. in another tab) shows as deleted.
+    void loadDocuments();
     api<{ conversation: Conversation; messages: Message[] }>(`/conversations/${encodeURIComponent(activeId)}`)
       .then(({ messages }) => {
         if (cancelled) return;
@@ -112,7 +120,7 @@ export function ChatApp() {
     return () => {
       cancelled = true;
     };
-  }, [activeId, fail]);
+  }, [activeId, fail, loadDocuments]);
 
   useEffect(() => () => stream.current?.abort(), []);
 
@@ -261,6 +269,19 @@ export function ChatApp() {
       <section className="flex min-w-0 flex-1 flex-col" aria-label="Chat">
         <div className="flex items-center gap-2 border-b border-slate-200 px-4 py-3 md:hidden">
           <Button variant="secondary" onClick={() => open(null)}>New chat</Button>
+          {conversations && conversations.length > 0 && (
+            <select
+              aria-label="Open a chat"
+              value={activeId ?? ""}
+              onChange={(e) => open(e.target.value || null)}
+              className="min-w-0 flex-1 rounded-md bg-white px-2 py-2 text-sm ring-1 ring-slate-300"
+            >
+              <option value="">Choose a chat…</option>
+              {conversations.map((c) => (
+                <option key={c.id} value={c.id}>{conversationTitle(c.title)}</option>
+              ))}
+            </select>
+          )}
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6">
           <div className="mx-auto max-w-3xl space-y-5">

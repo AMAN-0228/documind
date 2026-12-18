@@ -21,7 +21,10 @@ beforeEach(() => {
   vi.clearAllMocks();
   nav.pathname = "/chat";
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 async function ask(text: string) {
   await userEvent.type(screen.getByLabelText("Your question"), text);
@@ -123,6 +126,46 @@ describe("ChatApp", () => {
     expect(screen.getByText("Document deleted")).toBeTruthy();
     expect(screen.getByText(/This answer didn't finish/)).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Revenue" })).toBeTruthy();
+  });
+
+  it("rechecks which documents exist when a conversation is opened", async () => {
+    nav.pathname = "/chat/c1";
+    let documents = [{ id: "d1", processingStatus: "COMPLETED" }];
+    const pushState = vi.spyOn(window.history, "pushState").mockImplementation((_d, _u, url) => {
+      nav.pathname = String(url);
+    });
+    const withCitation = {
+      conversation,
+      messages: [{ id: "a1", role: "ASSISTANT", content: "Answer [S1].", status: "COMPLETED", citations: [citation], createdAt: "" }],
+    };
+    mockFetch({
+      "GET /api/conversations": () => json({ conversations: [{ ...conversation, title: "One" }, { ...conversation, id: "c2", title: "Two" }] }),
+      "GET /api/documents": () => json({ documents }),
+      "GET /api/conversations/c1": () => json(withCitation),
+      "GET /api/conversations/c2": () => json({ ...withCitation, conversation: { ...conversation, id: "c2" } }),
+    });
+    const { rerender } = render(<ChatApp />);
+    expect(await screen.findByText("Answer [S1].")).toBeTruthy();
+    expect(screen.queryByText("Document deleted")).toBeNull();
+
+    documents = []; // deleted in another tab
+    await userEvent.click(screen.getByRole("link", { name: "Two" }));
+    expect(pushState).toHaveBeenCalledWith(null, "", "/chat/c2");
+    rerender(<ChatApp />);
+    expect(await screen.findByText("Document deleted")).toBeTruthy();
+  });
+
+  it("offers a conversation picker for small screens", async () => {
+    nav.pathname = "/chat";
+    const pushState = vi.spyOn(window.history, "pushState").mockImplementation(() => {});
+    mockFetch({
+      "GET /api/conversations": () => json({ conversations: [{ ...conversation, title: "Revenue" }] }),
+      "GET /api/documents": () => json({ documents: [] }),
+    });
+    render(<ChatApp />);
+    const picker = await screen.findByLabelText("Open a chat");
+    await userEvent.selectOptions(picker, "c1");
+    expect(pushState).toHaveBeenCalledWith(null, "", "/chat/c1");
   });
 
   it("says so when the conversation doesn't exist", async () => {

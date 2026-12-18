@@ -1,4 +1,5 @@
 import http, { type IncomingHttpHeaders, type IncomingMessage, type ServerResponse } from "node:http";
+import https from "node:https";
 
 /**
  * Forwards `/api/*` to the Express API with the `/api` prefix removed (D-25, D-44).
@@ -64,16 +65,31 @@ function sendBadGateway(res: ServerResponse) {
   res.end(JSON.stringify({ error: { code: "API_UNAVAILABLE", message: "The server is not reachable right now" } }));
 }
 
+/**
+ * The upstream path: the request path without `/api`, always starting with a single "/".
+ * Never resolved as a URL against the API's address: `//evil.example/x` (or `/\evil.example`) would
+ * be protocol-relative and replace the host, sending the user's cookies elsewhere.
+ */
+export function upstreamPath(url: string): string {
+  const rest = url.slice(API_PREFIX.length);
+  return `/${rest.replace(/^[/\\]+/, "")}`;
+}
+
 export function createApiProxy(apiUrl: string) {
   const base = new URL(apiUrl);
+  const client = base.protocol === "https:" ? https : http;
+  const basePath = base.pathname.replace(/\/+$/, "");
 
   return function proxy(req: IncomingMessage, res: ServerResponse): void {
-    const path = (req.url ?? "/").slice(API_PREFIX.length) || "/";
-    const target = new URL(path.startsWith("/") ? path : `/${path}`, base);
-
-    const upstreamReq = http.request(
-      target,
-      { method: req.method, headers: forwardHeaders(req, base) },
+    const upstreamReq = client.request(
+      {
+        protocol: base.protocol,
+        hostname: base.hostname,
+        port: base.port || undefined,
+        path: `${basePath}${upstreamPath(req.url ?? API_PREFIX)}`,
+        method: req.method,
+        headers: forwardHeaders(req, base),
+      },
       (upstreamRes) => {
         const headers: Record<string, string | string[]> = {};
         for (const [name, value] of Object.entries(upstreamRes.headers)) {

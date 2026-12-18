@@ -2,7 +2,7 @@
 import http, { type IncomingHttpHeaders, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
-import { createApiProxy, isApiPath } from "./api-proxy.ts";
+import { createApiProxy, isApiPath, upstreamPath } from "./api-proxy.ts";
 
 interface Seen {
   method?: string;
@@ -52,6 +52,20 @@ describe("isApiPath", () => {
     ["/documents", false],
   ])("%s → %s", (url, expected) => {
     expect(isApiPath(url)).toBe(expected);
+  });
+});
+
+describe("upstreamPath", () => {
+  it.each([
+    ["/api", "/"],
+    ["/api/", "/"],
+    ["/api?x=1", "/?x=1"],
+    ["/api/auth/me", "/auth/me"],
+    ["/api//evil.example/x", "/evil.example/x"],
+    ["/api/\\evil.example/x", "/evil.example/x"],
+    ["/api/\\/\\evil.example", "/evil.example"],
+  ])("%s → %s", (url, expected) => {
+    expect(upstreamPath(url)).toBe(expected);
   });
 });
 
@@ -125,6 +139,39 @@ describe("API proxy", () => {
     await res.body!.getReader().read();
     controller.abort();
     await expect(closed).resolves.toBeUndefined();
+  });
+
+  it.each(["//evil.example/x", "/\\evil.example/x", "//evil.example:80/x?y=1"])(
+    "never leaves the API's host, whatever the path (/api%s)",
+    async (path) => {
+      const api = await upstream();
+      const web = await proxyTo(api.url);
+      // A raw request: fetch would normalise the path before sending it.
+      const status = await new Promise<number>((resolve, reject) => {
+        const req = http.request(`${web}/`, { path: `/api${path}`, headers: { cookie: "dm_session=secret" } }, (res) => {
+          res.resume();
+          resolve(res.statusCode ?? 0);
+        });
+        req.on("error", reject);
+        req.end();
+      });
+      expect(status).toBe(200);
+      expect(api.seen).toHaveLength(1);
+      expect(api.seen[0]!.headers.host).toBe(new URL(api.url).host);
+      expect(api.seen[0]!.url!.startsWith("/")).toBe(true);
+    },
+  );
+
+  it("passes multipart uploads through byte for byte", async () => {
+    const api = await upstream();
+    const web = await proxyTo(api.url);
+    const form = new FormData();
+    form.append("file", new File(["hello upload"], "a.txt", { type: "text/plain" }));
+    await fetch(`${web}/api/documents`, { method: "POST", body: form });
+    const seen = api.seen[0]!;
+    expect(seen.headers["content-type"]).toMatch(/^multipart\/form-data; boundary=/);
+    expect(seen.body).toContain('filename="a.txt"');
+    expect(seen.body).toContain("hello upload");
   });
 
   it("answers 502 JSON when the API is down", async () => {

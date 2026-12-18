@@ -30,7 +30,7 @@ MVP implementation. Step 7 (frontend) done and checked in the browser (PR #8). N
 - Chat (`src/modules/retrieval/`, `src/modules/chat/`): `/conversations` CRUD and `POST /conversations/:id/messages` (SSE); question embedding + raw-SQL vector search with HNSW iterative scan; prompt with escaped source blocks; Gemini streaming provider (`@google/genai`, abort on disconnect, no SDK retries); citation validation and snapshots; FAILED answers on any error or disconnect; 10 questions per user per minute.
 - Deletion: `DELETE /documents/:id` (soft delete, queued jobs removed best effort); the sweeper purges file then row on its next run (D-43). No trash.
 - Web (`apps/web`): custom Next.js server proxying `/api/*` with an overwritten `X-Forwarded-For` (D-44); `/login`, `/register`, `/documents` (upload, polling status list, delete), `/chat/[[...id]]` (conversation list, streamed answers, citation chips with excerpts, "Document deleted"). `pnpm dev:web` on port 3000.
-- Tests: backend 272 unit, 39 integration; web 46 (proxy against real sockets, SSE reader, components with Testing Library). CI also builds the web app.
+- Tests: backend 272 unit, 39 integration; web 59 (proxy against real sockets, SSE reader, components with Testing Library). CI also builds the web app.
 - Backend integration tests (`*.int.test.ts`, `pnpm test:int`) cover the auth repository, Redis rate limiter, upload flow, processing (chunk write, idempotency, delete or purge during processing, sweeper), deletion (scoping, retrieval, purge, citation snapshots kept) and chat (retrieval isolation, HNSW with other workspaces' chunks closer, conversations repository). CI runs typecheck, unit and integration tests with Postgres + Redis containers.
 
 ## Last session (18 Dec 2026)
@@ -39,6 +39,7 @@ MVP implementation. Step 7 (frontend) done and checked in the browser (PR #8). N
 - Step 7 built per `plan/step-07-frontend.md`. Measured that `next.config` rewrites forward a client-sent `X-Forwarded-For` unchanged, so `/api/*` goes through a custom server with its own proxy instead (D-44).
 - Browser check (made-up sample document): register → upload → Ready → question → streamed answer citing S1 with its excerpt → reload reopens the chat → after deleting the document the chip shows "Document deleted". A spoofed `X-Forwarded-For: 6.6.6.6` reached the API as the real address.
 - Bug found in that check and fixed with a test: the first question's stream was aborted by the URL change that follows creating the conversation.
+- PR #8 self-review, 5 findings fixed: the proxy could be steered to another host with `/api//host/...` (cookies included), now the target is always the API origin plus the path; https API support; conversation picker on small screens; document list refreshed per conversation; upload pass-through test.
 - `next dev` writes `apps/web/AGENTS.md`; it is git-ignored (project rules live in CLAUDE.md).
 
 ## Blockers / watch items
