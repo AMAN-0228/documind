@@ -46,7 +46,7 @@ documents `(workspace_id, deleted_at)`, `(workspace_id, checksum)` · chunks `(w
 
 - Prisma maps `embedding` as `Unsupported("vector(768)")`: Prisma can't read or write it. Insert and query with `$executeRaw` / `$queryRaw` tagged templates; pass vectors as the text literal `'[0.1,0.2,...]'::vector`.
 - Distance: cosine (`<=>`); similarity = `1 - distance`. The HNSW index uses `vector_cosine_ops`, so queries must use `<=>` to hit it.
-- Filtered HNSW can return fewer than k rows. At MVP sizes an exact scan is fine; if results come back short, enable `SET LOCAL hnsw.iterative_scan = relaxed_order` (pgvector ≥ 0.8).
+- Filtered HNSW can return fewer than k rows. Retrieval sets `SET LOCAL hnsw.iterative_scan = strict_order` (pgvector ≥ 0.8; the default in pgvector 1.0) so it keeps scanning until k rows pass the filter (`flows/rag-chat.md`).
 - Changing the embedding model or dimensions means a new migration **and** re-processing every document.
 
 ## Citation snapshot shape (`messages.citations`)

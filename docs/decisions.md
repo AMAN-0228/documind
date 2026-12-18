@@ -13,7 +13,7 @@ Rule: don't reverse a Confirmed decision silently. Explain the trade-off and ask
 | D-06 | Redis + BullMQ for background processing | Confirmed | flows/upload-processing.md |
 | D-07 | Local filesystem storage for MVP; Cloudflare R2 later | Confirmed | flows/upload-processing.md |
 | D-08 | Ollama for local embeddings | Superseded by D-22 | |
-| D-09 | Gemini for generation; verify free-tier limits and data terms | Direction confirmed; model open | flows/rag-chat.md |
+| D-09 | Gemini for generation; verify free-tier limits and data terms | Confirmed; model, limits and terms in D-42 | flows/rag-chat.md |
 | D-10 | No collections in MVP | Confirmed | product/roadmap.md |
 | D-11 | No document versioning in MVP | Confirmed | product/roadmap.md |
 | D-12 | Restoring a version creates a new version; history is never rewound | Confirmed | product/roadmap.md |
@@ -46,3 +46,4 @@ Rule: don't reverse a Confirmed decision silently. Explain the trade-off and ask
 | D-39 | Sweeper replaces a job BullMQ finished or lost with a new job row (new id); at most 3 job rows per document, then FAILED | Confirmed (18 Dec 2026) | flows/upload-processing.md |
 | D-40 | Processing limits: 2,000,000 extracted characters; PDF ≤ 1,000 pages; DOCX ≤ 2,000 entries and ≤ 50 MB uncompressed, both declared and real (each entry unpacked with a capped output before mammoth runs) | Confirmed (18 Dec 2026; real-size check added after PR #5 review) | flows/upload-processing.md, conventions/security.md |
 | D-41 | Language: English is the language DocuMind is built, tested and evaluated for. Other languages are processed (no detection or rejection) but their search and answer quality is best-effort, not promised | Confirmed (18 Dec 2026) | product/scope.md |
+| D-42 | Gemini (Q1): `gemini-3.8-flash` via `GEMINI_MODEL` (Flash-Lite only as a fallback: citing needs the stronger model); official `@google/genai` SDK, streaming, no SDK retries. Free-tier limits aren't published and change without notice: design for low limits (429/503 → `LLM_BUSY`, no retry) and limit questions to 10 per user per minute. Free-tier terms let Google use prompts and answers to improve its products (human review possible), so development uses public sample documents only; the hosted demo needs billing enabled or a "don't upload sensitive documents" notice (Q4) | Confirmed (18 Dec 2026) | flows/rag-chat.md |

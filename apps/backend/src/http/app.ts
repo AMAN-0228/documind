@@ -7,6 +7,8 @@ import { logger } from "../lib/logger.ts";
 import { authRouter } from "../modules/auth/auth.routes.ts";
 import type { AuthService } from "../modules/auth/auth.service.ts";
 import type { SessionService } from "../modules/auth/session.service.ts";
+import { conversationsRouter } from "../modules/chat/conversations.routes.ts";
+import type { ConversationsService } from "../modules/chat/conversations.service.ts";
 import { documentsRouter } from "../modules/documents/documents.routes.ts";
 import type { DocumentsService } from "../modules/documents/documents.service.ts";
 import type { CookieConfig } from "./cookies.ts";
@@ -36,6 +38,12 @@ export interface AppDeps {
     service: DocumentsService;
     /** MAX_UPLOAD_MB in bytes. */
     maxUploadBytes: number;
+  };
+  conversations: {
+    service: ConversationsService;
+    /** Counts questions per user (the same Redis limiter as auth). */
+    rateLimiter: RateLimiter;
+    questionsPerMinute?: number;
   };
 }
 
@@ -74,6 +82,13 @@ export function createApp(deps: AppDeps): Express {
   // ---- Deny by default: every route below requires a session. ----
   app.use(authenticated);
   app.use(documentsRouter({ documents: deps.documents.service, maxUploadBytes: deps.documents.maxUploadBytes }));
+  app.use(
+    conversationsRouter({
+      conversations: deps.conversations.service,
+      rateLimiter: deps.conversations.rateLimiter,
+      questionsPerMinute: deps.conversations.questionsPerMinute,
+    }),
+  );
 
   app.use(notFoundHandler);
   app.use(errorHandler);

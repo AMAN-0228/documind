@@ -4,7 +4,13 @@ import { createRedisRateLimiter } from "./http/middleware/rate-limit.ts";
 import { createPrismaAuthRepository } from "./modules/auth/auth.repository.ts";
 import { AuthService } from "./modules/auth/auth.service.ts";
 import { SessionService } from "./modules/auth/session.service.ts";
+import { createPrismaConversationsRepository } from "./modules/chat/conversations.repository.ts";
+import { ConversationsService } from "./modules/chat/conversations.service.ts";
+import { createGeminiLlmProvider } from "./modules/chat/gemini.ts";
 import { createPrismaDocumentsRepository } from "./modules/documents/documents.repository.ts";
+import { createEmbeddingProvider } from "./modules/embeddings/index.ts";
+import { createPrismaRetrievalRepository } from "./modules/retrieval/retrieval.repository.ts";
+import { RetrievalService } from "./modules/retrieval/retrieval.service.ts";
 import { DocumentsService } from "./modules/documents/documents.service.ts";
 import { LocalStorage } from "./modules/storage/local-storage.ts";
 import { createBullProcessingQueue } from "./queue/enqueue.ts";
@@ -14,6 +20,10 @@ import { createPrismaClient } from "./lib/prisma.ts";
 import { createRequestRedisConnection } from "./lib/redis.ts";
 
 const env = getEnv();
+// Chat answers come from Gemini (D-09, D-42); without a key the API would only fail at the first question.
+if (!env.GEMINI_API_KEY) {
+  throw new Error("Invalid environment configuration:\n  - GEMINI_API_KEY is required to run the API (chat uses Gemini)");
+}
 const prisma = createPrismaClient(env.DATABASE_URL);
 // Request-path connection: fails fast when Redis is down. BullMQ gets its own connections (Step 3).
 const redis = createRequestRedisConnection(env.REDIS_URL);
@@ -23,6 +33,7 @@ const processingQueue = createDocumentProcessingQueue(createRequestRedisConnecti
 
 const authRepository = createPrismaAuthRepository(prisma);
 const sessions = new SessionService(authRepository, { ttlDays: env.SESSION_TTL_DAYS });
+const rateLimiter = createRedisRateLimiter(redis);
 
 const app = createApp({
   config: {
@@ -34,7 +45,7 @@ const app = createApp({
   auth: {
     service: new AuthService(authRepository, sessions),
     sessions,
-    rateLimiter: createRedisRateLimiter(redis),
+    rateLimiter,
   },
   documents: {
     service: new DocumentsService({
@@ -44,6 +55,18 @@ const app = createApp({
       maxDocuments: env.MAX_DOCUMENTS_PER_USER,
     }),
     maxUploadBytes: Math.floor(env.MAX_UPLOAD_MB * 1024 * 1024),
+  },
+  conversations: {
+    service: new ConversationsService({
+      repo: createPrismaConversationsRepository(prisma),
+      // Questions are embedded with the same provider and model as the chunks (D-22).
+      retrieval: new RetrievalService({
+        repo: createPrismaRetrievalRepository(prisma),
+        embeddings: createEmbeddingProvider(env),
+      }),
+      llm: createGeminiLlmProvider({ apiKey: env.GEMINI_API_KEY, model: env.GEMINI_MODEL }),
+    }),
+    rateLimiter,
   },
   health: {
     database: async () => {
